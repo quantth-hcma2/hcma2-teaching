@@ -37,7 +37,7 @@ const changedLines = (f) => git("diff", "-U0", "--no-color", BASE, "--", f).spli
 
 test("ALIGNMENT PINS: every aligned historical test differs from the replay base by exactly its pinned change (SHA-256 of the changed lines); each one is marked GROUP P0", () => {
   assert.equal(P0_BASE, BASE);
-  assert.equal(P0_ALIGNED_TESTS.length, 31 + 2);   // REPLAY: + the two P4-S5 tests aligned on replay (source-guard, historical-guard.negative)
+  assert.equal(P0_ALIGNED_TESTS.length, 31 + 2 + 2);   // REPLAY: + the two P4-S5 tests aligned on replay (source-guard, historical-guard.negative); P0-ON-50DC011: + the two Mini Game guards (minigame-r1, minigame-sso-r1)
   for (const f of P0_ALIGNED_TESTS) {
     const lines = changedLines(f);
     assert.ok(lines.length > 0, f + " is changed");

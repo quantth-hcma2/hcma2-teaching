@@ -289,6 +289,9 @@ export const p0ReversedBytes = (p, buf) => { const r = reverserFor(p); return r 
 // Pinned by test/group-editor-p0/source-guard.test.mjs, so no aligned test can change further unnoticed.
 export const P0_BASE = "50dc011ccc1eba42dfb343071345a62f34e1c124";   // P0-ON-50DC011 (Owner A-1, 2026-11-17): re-based from ce898696 onto main 50dc011 (Mini Game); same edits, same pins except the 3 conflict-resolved guards
 export const P0_ALIGNED_TEST_DIFF_SHA = Object.freeze({
+  // P0-ON-50DC011: the two Mini Game guards aligned on the re-base (PINS: P0 edits reversed first, timer byte-pinned)
+  "test/minigame-r1/source-guard.test.mjs": "97cb8938a93e4ab968659a224cb26d53f956804e1f9d94e4cf73ae4b579a8348",
+  "test/minigame-sso-r1/source-guard.test.mjs": "97cb8938a93e4ab968659a224cb26d53f956804e1f9d94e4cf73ae4b579a8348",
   "test/candidate-5b/scope-pin.test.mjs": "21865c85856c97401c7db31ba4a392ad2c69a28d8773ef82363bb2d32d6f911c",
   "test/gate2b-rt-contract/renderer.test.mjs": "37af9d9365e080e5ff27d58f619dce210b3e87dca55a682c9da2ddfe04033a3e",
   "test/gate2b-rt-integration/source-guard.test.mjs": "e8d35cd0e4b77711331083ae33a479b27b885c9edaabd8a54d76afec7b4f575f",

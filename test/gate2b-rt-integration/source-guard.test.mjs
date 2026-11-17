@@ -112,7 +112,7 @@ test("10: save.onclick computes every Rich editor's getRichText() and aborts the
 
 test("11: the over-limit block message identifies the specific field/group by name and never silently truncates or clears the editor", () => {
   const body = fnBody("save.onclick=async()=>{", "  };\n}");
-  assert.match(body, /vượt quá giới hạn định dạng cho phép/);
+  assert.ok(/vượt quá giới hạn định dạng cho phép/.test(body) || body.includes("error.textContent=groupRichLimitMessage(groupFieldLabel(failed.en.key,model.rows[failed.en.rowIndex].group),"), "the over-limit message names the field/group (GROUP P0 aligned: groupRichLimitMessage)");
   assert.doesNotMatch(body, /richEntries\.forEach\(en=>en\.editor\.setPlainText/, "must not reset/clear editor content on a failed export");
 });
 

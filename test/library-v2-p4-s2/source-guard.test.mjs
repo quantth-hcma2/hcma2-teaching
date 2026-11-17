@@ -8,12 +8,13 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { p0ReversedBytes } from "../group-editor-p0/p0-edits.mjs";   // GROUP P0 aligned: reverse the P0 edits before this historical pin
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const P4S2_CLOSURE = "61ce3061c8b2cf6a52eb7c9517640632cc60e463";          // P4-S2 closure = origin/main when P4-S3 started
 const BASE = "a736469ad3666ac8be245a21b0428f73414589fa";                  // P4-S1 closure
 const gitShow = (rev, path) => execFileSync("git", ["show", rev + ":" + path], { cwd: root, maxBuffer: 64 * 1024 * 1024 });
-const sha = (path) => createHash("sha256").update(readFileSync(root + path)).digest("hex");
+const sha = (path) => createHash("sha256").update(p0ReversedBytes(path, readFileSync(root + path))).digest("hex");
 const shaBuf = (buf) => createHash("sha256").update(buf).digest("hex");
 const P4S2_MODULES = ["import-capabilities.mjs", "import-diagnostics.mjs", "import-normalize.mjs", "import-plan.mjs", "import-sha256.mjs", "import-validate.mjs", "import-xlsx-container.mjs", "import-xlsx-extract.mjs", "import-xlsx-reader.mjs", "import-xlsx-worker.mjs", "import-xml-wellformed.mjs"];
 

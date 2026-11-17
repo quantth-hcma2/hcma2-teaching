@@ -953,8 +953,8 @@ service cloud.firestore {
         value.version is int && (value.version == 1 || value.version == 2) &&
         value.blocks is list &&
         value.blocks.size() >= 1 &&
-        ((value.version == 1 && value.blocks.size() <= 20) ||
-         (value.version == 2 && value.blocks.size() <= 40));
+        ((value.version == 1 && value.blocks.size() <= 160) ||
+         (value.version == 2 && value.blocks.size() <= 160));
     }
 
     // ---------------- THẢO LUẬN NHÓM ----------------

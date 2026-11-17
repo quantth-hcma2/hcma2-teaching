@@ -7,10 +7,11 @@ import { createHash } from "node:crypto";
 import { createCurriculumWriteContract } from "../../curriculum-write-contract.mjs";
 import * as M from "../../curriculum-model.mjs";
 import { reverseS3IndexEdits, reverseS3AdminViewEdits } from "../library-v2-p3-s3/s3-edits.mjs";   // P3-S3 aligned: older byte-pins keep their meaning by reversing the P3-S3 edits first
+import { p0ReversedText, p0ReversedBytes } from "../group-editor-p0/p0-edits.mjs";   // GROUP P0 aligned: reverse the P0 edits before this historical pin
 
 const root = new URL("../../", import.meta.url);
-const text = (p) => readFileSync(new URL(p, root), "utf8");
-const sha = (p) => createHash("sha256").update(readFileSync(new URL(p, root))).digest("hex");
+const text = (p) => p0ReversedText(p, readFileSync(new URL(p, root), "utf8"));
+const sha = (p) => createHash("sha256").update(p0ReversedBytes(p, readFileSync(new URL(p, root)))).digest("hex");
 const MODULES = ["curriculum-model.mjs", "curriculum-queries.mjs", "curriculum-write-contract.mjs"];
 const code = (p) => text(p).split("\n").filter((l) => !l.trim().startsWith("//")).join("\n");        // comments excluded from token scans
 

@@ -10,8 +10,9 @@ import {
   makeEnv, actors, candidateRules, baselineRules, regionOf, sha, D, NL, BEGIN, END,
   doc, setDoc, updateDoc, getDoc, getDocs, deleteDoc, collection, query, where, orderBy, limit, serverTimestamp, assertSucceeds, assertFails
 } from "./helpers.mjs";
+import { reverseP0RulesEdits, p0ReversedBytes } from "../group-editor-p0/p0-edits.mjs";   // GROUP P0 aligned: reverse the P0 edits before this historical pin
 
-const rules = candidateRules();
+const rules = reverseP0RulesEdits(candidateRules());
 // P3-S1 aligned: the historical baseline is production BEFORE P2-S1. The candidate now also carries the additive P3-S1 curriculum region
 // (inserted after the P2-S1 region), so the pre-P2 baseline strips both regions; "added" still measures the P2-S1 region alone.
 const P3_BEGIN = "    // ===== LIBRARY V2 P3-S1 (CURRICULUM) - BEGIN =====";
@@ -33,7 +34,7 @@ function stripP4Region(text) {
 const p2Stripped = baselineRules(rules);
 const baseline = stripP4Region(stripP3Region(p2Stripped));
 const root = new URL("../../", import.meta.url);
-const read = (p) => readFileSync(new URL(p, root));
+const read = (p) => p0ReversedBytes(p, readFileSync(new URL(p, root)));
 const shaFile = (p) => sha(read(p));
 
 test("text proof: removing the single additive region restores production Rules byte-for-byte; the region sits before the default-deny block", () => {

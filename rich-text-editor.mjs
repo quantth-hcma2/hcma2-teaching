@@ -68,6 +68,7 @@ import {
   pastedTextToParagraphLines
 } from "./rich-text-editor-serializer.mjs";
 
+const INCREMENTAL_INPUT_TYPES = new Set(["insertText", "deleteContentBackward", "deleteContentForward", "deleteWordBackward", "deleteWordForward"]);   // P0.1
 const DEFAULT_RUN_FORMAT = Object.freeze({ bold: false, italic: false, underline: false, strike: false, font: "default", size: DEFAULT_SIZE, color: "default" });
 
 function isBlockEl(node) {
@@ -268,6 +269,8 @@ export class RichTextEditor {
       // preventDefault would take effect in others, so keydown is the single source of truth here
       // to avoid a double-handling race).
       void e;
+      // P0.1: remember whether this input can only touch ONE block (see _incrementalInputContext / _handleInput).
+      this._incrementalInput = this._incrementalInputContext(e);
     };
     this._onKeyDown = (e) => this._handleKeyDown(e);
     this._onInput = (e) => this._handleInput(e);
@@ -1304,11 +1307,34 @@ export class RichTextEditor {
   _handleInput() {
     if (this._isComposing) return;
     const restore = this._captureCaretForNormalize();
-    this._normalizeAllBlocks();
+    // P0.1 (incremental normalization): native typing/deleting inside ONE paragraph or cell can only change that block, so
+    // only that block is normalized (the same _normalizeBlock as the full pass). Anything else - paste, a paragraph merge or
+    // split, a multi-block selection, IME composition end, an unknown input type, or any doubt - keeps the full pass.
+    const incremental = this._incrementalInput; this._incrementalInput = null;
+    if (incremental && incremental.block.isConnected && restore && restore.block === incremental.block &&
+        this._paragraphCount() === incremental.paragraphs) this._normalizeBlock(incremental.block);
+    else this._normalizeAllBlocks();
     this._restoreCaretAfterNormalize(restore);
     this._queueHistorySnapshot();
     this._handleSelectionChange();
     this.onChange();
+  }
+
+  // P0.1: the single block a native input can change, or null when the input may change more than one block (or the
+  // input comes from a form control such as an image's alt field). Recorded on beforeinput, consumed by _handleInput.
+  _incrementalInputContext(e) {
+    if (!e || !INCREMENTAL_INPUT_TYPES.has(e.inputType) || this._isComposing) return null;
+    if (e.target && e.target !== this.editableEl && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName || "")) return null;
+    const sel = this._getSelection();
+    if (!sel || sel.rangeCount === 0 || !this._selectionIsInsideEditor(sel)) return null;
+    const range = sel.getRangeAt(0);
+    const block = this._blockAncestor(range.startContainer);
+    if (!block || this._blockAncestor(range.endContainer) !== block) return null;
+    return { block, paragraphs: this._paragraphCount() };
+  }
+
+  _paragraphCount() {
+    return this.editableEl.querySelectorAll(`[${DATA_BLOCK_ATTR}="paragraph"]`).length;
   }
 
   // Captures the caret as a block-relative character offset (the same DOM-mutation-independent

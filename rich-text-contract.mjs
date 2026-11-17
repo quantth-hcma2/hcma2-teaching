@@ -44,11 +44,16 @@ export const RICH_TEXT_VERSION_V2 = 2;
 // that satisfied the old, stricter limits still satisfies these. Firestore headroom: the detailed
 // worst-case byte math lives on MAX_SERIALIZED_BYTE_LENGTH below; both this and that guard were
 // raised by the same 4x factor the text-length increase itself represents, not derived independently.
-export const MAX_BLOCKS = 80;
-export const MAX_V2_BLOCKS = 80;
+// GROUP P0 (2026-10-15, Owner-approved): every content limit below was doubled for Nhiệm vụ chung / Nhiệm vụ nhóm -
+// 160 blocks, 80,000 code points, 1,000-code-point runs (so one paragraph holds 20 x 1,000 = 20,000), 512 KiB JSON.
+// Worst case per Firestore document: rich <= 512 KiB + plain mirror <= 80,000 x 4 bytes + other fields ~= 827 KiB < 1 MiB
+// (GROUP_EDITOR_H0_IMPLEMENTATION_READINESS_R2.md section 3.4). The figures in the older comments above/below describe
+// the previous 40,000 / 256 KiB ceiling. MAX_RUNS_PER_BLOCK is unchanged. Raising maxima keeps every old document valid.
+export const MAX_BLOCKS = 160;
+export const MAX_V2_BLOCKS = 160;
 export const MAX_RUNS_PER_BLOCK = 20;
-export const MAX_RUN_TEXT_LENGTH = 500;
-export const MAX_TOTAL_TEXT_LENGTH = 40000;
+export const MAX_RUN_TEXT_LENGTH = 1000;
+export const MAX_TOTAL_TEXT_LENGTH = 80000;
 
 // A conservative guard on the serialized JSON payload size itself, independent of the
 // block/run/text counting above (defense in depth against a document that is structurally within
@@ -67,7 +72,7 @@ export const MAX_TOTAL_TEXT_LENGTH = 40000;
 // per-document ceiling with ample headroom for every other field on the same document (title,
 // groupCount, durationSec, etc., all small) and for future growth. Deliberately NOT simply removed
 // or set to Firestore's own ceiling - this stays a real, meaningful, independently-enforced cap.
-export const MAX_SERIALIZED_BYTE_LENGTH = 256 * 1024; // 256 KiB
+export const MAX_SERIALIZED_BYTE_LENGTH = 512 * 1024; // 512 KiB (GROUP P0; was 256 KiB)
 
 export const ALLOWED_BLOCK_TYPES = Object.freeze(["paragraph"]);
 export const FONT_TOKENS = Object.freeze(["default", "arial", "times", "roboto"]);

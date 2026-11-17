@@ -4,9 +4,10 @@ import assert from "node:assert/strict";
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { reverseP4S4IndexEdits } from "../library-v2-p4-s4/p4s4-edits.mjs";   // P4-S4 aligned: index.html is read with the P4-S4 edits reversed, so every assertion below keeps describing the bytes of its own slice
+import { p0ReversedBytes } from "../group-editor-p0/p0-edits.mjs";   // GROUP P0 aligned: reverse the P0 edits before this historical pin
 
 const root = new URL("../../", import.meta.url);
-const bytes = (p) => (p === "index.html" ? Buffer.from(reverseP4S4IndexEdits(readFileSync(new URL(p, root), "utf8")), "utf8") : readFileSync(new URL(p, root)));
+const bytes = (p) => (p === "index.html" ? Buffer.from(reverseP4S4IndexEdits(readFileSync(new URL(p, root), "utf8")), "utf8") : p0ReversedBytes(p, readFileSync(new URL(p, root))));
 const text = (p) => bytes(p).toString("utf8");
 const sha = (p) => createHash("sha256").update(bytes(p)).digest("hex");
 const NL = String.fromCharCode(10);

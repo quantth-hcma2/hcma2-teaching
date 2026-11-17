@@ -5,10 +5,11 @@ import { readFileSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { reverseO1Edits, IMPORT_NEW, CONST_NEW, DEP_NEW } from "./o1-edits.mjs";
 import { reverseS3IndexEdits, reverseS3AdminViewEdits } from "../library-v2-p3-s3/s3-edits.mjs";   // P3-S3 aligned: older byte-pins keep their meaning by reversing the P3-S3 edits first
+import { p0ReversedText, p0ReversedBytes } from "../group-editor-p0/p0-edits.mjs";   // GROUP P0 aligned: reverse the P0 edits before this historical pin
 
 const root = new URL("../../", import.meta.url);
-const text = (p) => readFileSync(new URL(p, root), "utf8");
-const sha = (p) => createHash("sha256").update(readFileSync(new URL(p, root))).digest("hex");
+const text = (p) => p0ReversedText(p, readFileSync(new URL(p, root), "utf8"));
+const sha = (p) => createHash("sha256").update(p0ReversedBytes(p, readFileSync(new URL(p, root)))).digest("hex");
 const shaOf = (s) => createHash("sha256").update(s, "utf8").digest("hex");
 const NL = String.fromCharCode(10);
 const html = text("index.html");

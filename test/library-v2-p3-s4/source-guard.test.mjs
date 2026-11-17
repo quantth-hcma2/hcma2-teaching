@@ -9,8 +9,8 @@ import { reverseS4ModelEdits, reverseS4SectionViewEdits, reverseS4AdminViewEdits
 import { reverseP4S3OrgViewEdits } from "../library-v2-p4-s3/p4s3-edits.mjs";   // P4-S3 aligned: the S4 organization-admin-view assertions describe the S4 bytes, i.e. with the P4-S3 edits reversed
 
 const root = new URL("../../", import.meta.url);
-const text = (p) => (p === "index.html" ? reverseP4S4IndexEdits(readFileSync(new URL(p, root), "utf8")) : readFileSync(new URL(p, root), "utf8"));
-const sha = (p) => createHash("sha256").update(p === "index.html" ? Buffer.from(reverseP4S4IndexEdits(readFileSync(new URL(p, root), "utf8")), "utf8") : readFileSync(new URL(p, root))).digest("hex");
+const text = (p) => (p === "index.html" ? reverseP4S4IndexEdits(readFileSync(new URL(p, root), "utf8")) : p0ReversedText(p, readFileSync(new URL(p, root), "utf8")));
+const sha = (p) => createHash("sha256").update(p === "index.html" ? Buffer.from(reverseP4S4IndexEdits(readFileSync(new URL(p, root), "utf8")), "utf8") : p0ReversedBytes(p, readFileSync(new URL(p, root)))).digest("hex");
 const shaText = (t) => createHash("sha256").update(Buffer.from(t, "utf8")).digest("hex");
 const count = (src, token) => src.split(token).length - 1;
 
@@ -49,6 +49,7 @@ test("S4.0 edits to organization-admin-view are exactly the approved ones: optio
 import { reverseS4IndexEdits, INDEX_EDITS_S4, INDEX_ADDED_S4 } from "./s4-edits.mjs";
 import { reverseS5IndexEdits } from "../library-v2-p3-s5/s5-edits.mjs";   // P3-S5 aligned: the S4 wiring assertions describe the S4 candidate bytes, i.e. with the S5 index edits reversed
 import { existsSync, readdirSync } from "node:fs";
+import { p0ReversedText, p0ReversedBytes } from "../group-editor-p0/p0-edits.mjs";   // GROUP P0 aligned: reverse the P0 edits before this historical pin
 const NL = String.fromCharCode(10);
 const code = (p) => text(p).split(NL).filter((l) => !l.trim().startsWith("//")).join(NL);
 const editor = code("curriculum-editor-view.mjs");

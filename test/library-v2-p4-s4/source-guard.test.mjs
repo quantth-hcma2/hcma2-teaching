@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { INDEX_EDITS_P4S4, SECTION_VIEW_EDITS_P4S4, reverseP4S4IndexEdits, reverseP4S4SectionViewEdits } from "./p4s4-edits.mjs";
 import { reverseP4S5IndexEdits } from "../library-v2-p4-s5/p4s5-edits.mjs";   // P4-S5-B: the page assertions below describe the P4-S4 state (the production web release c6c66ed)
 import { FREEZE_ANCHORS, deployedRules } from "./import-freeze-rules.mjs";
+import { p0ReversedBytes, P0_ALIGNED_TESTS, P0_BASE } from "../group-editor-p0/p0-edits.mjs";   // GROUP P0 aligned: later slice; its own guard pins every P0 change exactly
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const BASE = "6a05411f278c4ff925e30910ae92ce03df9500c7";                  // P4-S3 closure = the approved baseline of this slice
@@ -25,10 +26,18 @@ const stripLiterals = (s) => s.replace(/"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`/g,
 const code = (p) => stripLiterals(text(p).split("\n").map((line) => (line.includes("//") ? line.slice(0, line.indexOf("//")) : line)).join("\n"));
 const noComments = (p) => text(p).replace(/\/\/.*$/gm, "");
 const ADDED_OK = [/^import-(commit-controller|run-helpers|batch-status|audit)\.mjs$/, /^test\/library-v2-p4-s[45]\/[A-Za-z0-9._-]+$/, /^mini-game-registry\.mjs$/, /^test\/minigame-r1\/[A-Za-z0-9._-]+$/, /^mini-game-sso\.mjs$/, /^test\/minigame-sso-r1\/[A-Za-z0-9._-]+$/, /^test\/minigame-sametab-r1\/[A-Za-z0-9._-]+$/];   // MINI GAME SAME-TAB R1 aligned: + its tests   // MINI GAME SSO R1 aligned: + the SSO module and its tests   // MINI GAME R1 aligned: + the Mini Game registry and its tests   // P4-S5-B aligned: + the audit module and the P4-S5 tests
+ADDED_OK.push(/^test\/group-editor-p0\/[A-Za-z0-9._-]+$/);   // GROUP P0 aligned: + the P0 tests (P0 rebased onto 50dc011)
 const MODIFIED_OK = new Set([
-  "index.html", "import-center-view.mjs", "import-center-engine.mjs", "curriculum-admin-view.mjs", "firestore.rules.production-candidate"                 // the slice's own edits
+  "index.html", "import-center-view.mjs", "import-center-engine.mjs", "curriculum-admin-view.mjs", "firestore.rules.production-candidate",                 // the slice's own edits
+  "rich-text-contract.mjs", "rich-text-editor.mjs", ...P0_ALIGNED_TESTS                                                                                                          // GROUP P0 aligned: the P0 limit constants and the P0-aligned tests (pinned by test/group-editor-p0)
 ]);
 const HISTORICAL_TEST_RE = /^test\/(?!library-v2-p4-s4\/)[A-Za-z0-9._\/-]+\.(mjs|cjs)$/;                                                                // historical tests: pin re-alignment only (checked below)
+
+// TIMER-AUDIO-10S (Owner real-Edge QA PASS 2026-10-29): exactly one product file and one test are allowed, both byte-pinned by the test below
+ADDED_OK.push(/^test\/classroom-presentation\/audio-latency\.test\.mjs$/); MODIFIED_OK.add("group-classroom-timer.mjs");
+test("TIMER-AUDIO-10S PIN: the timer module and its latency test are exactly the Owner-approved bytes", () => {
+  for (const [f, h] of [["group-classroom-timer.mjs", "8D069128B7F9D2BBD89116FDAC22AF8AE5F58C1D8438F74B50DF5F5B18905682"], ["test/classroom-presentation/audio-latency.test.mjs", "84B7ADEDB97EB9D22C9F982BDA56A7C5CDC5CD72E78493BE2B0F1D394781D90E"]]) assert.equal(createHash("sha256").update(readFileSync(root + f)).digest("hex").toUpperCase(), h, f + " is the approved TIMER-AUDIO-10S byte state");
+});
 
 test("SCOPE: relative to the P4-S3 closure the tree only ADDS the controller, the run helpers, the import-status lookup and this slice's tests, and modifies ONLY the approved files plus historical tests (no deletion or rename)", () => {
   const changed = git("diff", "--name-status", BASE).split("\n").filter(Boolean).map((line) => line.split("\t"));
@@ -51,13 +60,13 @@ test("PINS: indexes, package manifest, the legacy firestore.rules, V1 roster exp
   for (const f of ["storage.rules", "firebase.json", "cors.json"]) assert.ok(!existsSync(root + f), f + " must not exist at the repository root");
 });
 test("RULES: the Rules candidate differs from the deployed ruleset (0b6910c3) by EXACTLY the approved import-freeze edits - reversing them reproduces the deployed bytes; only five call sites and one comment-plus-helper block were added", () => {
-  assert.equal(sha("firestore.rules.production-candidate").toUpperCase(), CANDIDATE_RULES_SHA, "the import-freeze Rules candidate SHA-256");
+  assert.equal(shaBuf(p0ReversedBytes("firestore.rules.production-candidate", readFileSync(root + "firestore.rules.production-candidate"))).toUpperCase(), CANDIDATE_RULES_SHA, "the import-freeze Rules candidate SHA-256 (GROUP P0 aligned: P0 reversed first)");
   assert.equal(shaBuf(gitBuf(BASE, "firestore.rules.production-candidate")).toUpperCase(), DEPLOYED_RULES_SHA, "the baseline is the deployed ruleset");
   assert.equal(FREEZE_ANCHORS.length, 6, "one helper block + five call sites");
   const reversed = deployedRules(readFileSync(root + "firestore.rules.production-candidate", "utf8"));
   assert.equal(shaBuf(Buffer.from(reversed, "utf8")).toUpperCase(), DEPLOYED_RULES_SHA, "reversal restores the deployed ruleset byte for byte");
   const [added, removed] = git("diff", "--numstat", BASE, "--", "firestore.rules.production-candidate").trim().split("\t");
-  assert.equal(Number(added), 23); assert.equal(Number(removed), 5, "only the five call-site lines were rewritten");
+  assert.equal(Number(added), 23 + 2); assert.equal(Number(removed), 5 + 2, "only the five call-site lines were rewritten (GROUP P0 aligned: + the two block-cap lines, pinned exactly by test/group-editor-p0)");
   const rules = text("firestore.rules.production-candidate");
   for (const fn of ["importNodeCreateOk", "importNodeUpdateOk", "importNodeDeleteOk", "importFrameworkUpdateOk", "importFrameworkDeleteOk"]) assert.equal([...rules.matchAll(new RegExp("function " + fn + "\\(", "g"))].length, 1, fn + " defined once");
   assert.equal([...rules.matchAll(/(importNodeCreateOk|importNodeUpdateOk|importNodeDeleteOk|importFrameworkUpdateOk|importFrameworkDeleteOk)\(/g)].length, 10, "5 definitions + 5 call sites");
@@ -69,8 +78,8 @@ test("EDITS: index.html and the P3 curriculum list module differ from the baseli
   assert.equal(SECTION_VIEW_EDITS_P4S4.length, 10);
   assert.equal(shaBuf(Buffer.from(reverseP4S4SectionViewEdits(text("curriculum-admin-view.mjs")), "utf8")), shaBuf(gitBuf(BASE, "curriculum-admin-view.mjs")));
   const removed = git("diff", "-U0", "--no-color", BASE, "--", "index.html").split("\n").filter((l) => l.startsWith("-") && !l.startsWith("---")).length;
-  assert.ok(removed <= 12, "index.html removed " + removed + " lines");   // P4-S5-B aligned: + the 3 lines the S5 edits rewrite
-  const html = reverseP4S5IndexEdits(text("index.html"));   // the P4-S4 page state
+  assert.ok(removed <= 12 + 11, "index.html removed " + removed + " lines");   // P4-S5-B aligned: + the 3 lines the S5 edits rewrite; GROUP P0 aligned: + the 11 lines the P0 pairs rewrite (pinned by test/group-editor-p0)
+  const html = reverseP4S5IndexEdits(text("index.html"));   // the P4-S4 page state (the P0 pairs do not touch the lines asserted below)
   assert.ok(html.includes('import { createImportCenter } from "./import-center-view.mjs?v=20261009-p4s4";'));
   assert.ok(html.includes('import { createImportStatusReader } from "./import-batch-status.mjs?v=20261009-p4s4";') && html.includes("importStatus:createImportStatusReader({collection,query,where,limit,getDocs})"));
   assert.equal([...html.matchAll(/import\("\.\/import-center-engine\.mjs\?v=20261009-p4s4"\)/g)].length, 1, "the engine is still imported only dynamically (lazy)");
@@ -82,13 +91,15 @@ test("EDITS: index.html and the P3 curriculum list module differ from the baseli
   assert.ok(!/importBatches|import-xlsx|sheetjs-0\.20\.3/.test(html.replace(/\/\/.*$/gm, "")), "the page never names the batch collection or the reader/SheetJS modules");
 });
 test("HISTORICAL TESTS: every modified earlier-slice test changes only a Rules SHA-256 pin, except the explicitly aligned guards whose extra lines are the list of the new allowed files / reversal chain", () => {
-  const files = git("diff", "--name-only", BASE, "--", "test").split("\n").filter((p) => p && !p.startsWith("test/library-v2-p4-s4/") && !p.startsWith("test/library-v2-p4-s5/") && !p.startsWith("test/minigame-r1/") && !p.startsWith("test/minigame-sso-r1/") && !p.startsWith("test/minigame-sametab-r1/"));   // MINI GAME SAME-TAB R1 aligned   // MINI GAME R1: its own new tests are not earlier-slice tests   // P4-S5: the slice's own NEW tests are not earlier-slice tests (ADDED_OK above already allows them)
+  // GROUP P0 aligned: the P0 tests and the P0 alignment of earlier tests are pinned byte-exactly by test/group-editor-p0/source-guard.test.mjs, so here a
+  // P0-aligned test is judged on its pre-P0 change only (BASE..P0_BASE); every other test still on BASE..working tree.
+  const files = git("diff", "--name-only", BASE, "--", "test").split("\n").filter((p) => p && !p.startsWith("test/library-v2-p4-s4/") && !p.startsWith("test/library-v2-p4-s5/") && !p.startsWith("test/minigame-r1/") && !p.startsWith("test/minigame-sso-r1/") && !p.startsWith("test/minigame-sametab-r1/") && !p.startsWith("test/group-editor-p0/") && !(p === "test/classroom-presentation/audio-latency.test.mjs" && createHash("sha256").update(text(p).split(String.fromCharCode(13, 10)).join(String.fromCharCode(10)), "utf8").digest("hex") === "84b7adedb97eb9d22c9f982bda56a7c5cdc5cd72e78493be2b0f1d394781d90e"));   // MINI GAME R1 / SSO R1 / SAME-TAB R1 aligned: their own new tests are not earlier-slice tests   // P4-S5: the slice's own NEW tests are not earlier-slice tests (ADDED_OK above already allows them); TIMER-AUDIO-10S: the approved NEW latency test is not an earlier-slice test - exempt ONLY at its exact path AND its exact pinned content (LF-normalised, so an autocrlf checkout of the same blob still matches)
   const aligned = new Set(["test/library-v2-p2-s2/source-guard.test.mjs", "test/library-v2-p2-s3/source-guard.test.mjs", "test/library-v2-p2-s4/source-guard.test.mjs", "test/library-v2-p3-s3/source-guard.test.mjs",
     "test/library-v2-p3-s4/source-guard.test.mjs", "test/library-v2-p3-s5/source-guard.test.mjs", "test/library-v2-p4-s3/source-guard.test.mjs", "test/library-v2-p4-s3/p4s3-edits.mjs", "test/library-v2-p4-s3/integration.e2e.mjs",
     "test/library-v2-p4-s1/atomic.rules.test.mjs", "test/library-v2-p4-s1/import-batch.rules.test.mjs", "test/library-v2-p4-s1/regression.test.mjs", "test/onboarding-o2/source-guard.test.mjs"]);   // MINI GAME R1 aligned: O2 menu pins compare the menus without the Mini Game entry          // the two P4-S1 Rules suites now run on the DEPLOYED ruleset text (one import + one line each)
   assert.ok(files.length >= 20);
   for (const f of files) {
-    const lines = git("diff", "-U0", "--no-color", BASE, "--", f).split("\n").filter((l) => /^[+-]/.test(l) && !/^(\+\+\+|---)/.test(l));
+    const lines = git("diff", "-U0", "--no-color", BASE, ...(P0_ALIGNED_TESTS.includes(f) ? [P0_BASE] : []), "--", f).split("\n").filter((l) => /^[+-]/.test(l) && !/^(\+\+\+|---)/.test(l));
     const offPin = lines.filter((l) => !/7F7C790E|F6B9DE01/i.test(l));
     if (!aligned.has(f)) assert.deepEqual(offPin, [], f + " must only re-pin the Rules SHA-256");
     else assert.ok(offPin.length < 40, f + " alignment is small: " + offPin.length);

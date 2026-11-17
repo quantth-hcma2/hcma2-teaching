@@ -10,9 +10,10 @@ import * as M from "../../curriculum-model.mjs";
 import { createCurriculumWriteContract } from "../../curriculum-write-contract.mjs";
 import { createCurriculumQueries } from "../../curriculum-queries.mjs";
 import { createCloneDeleteHelpers, createCurriculumCloneWriter } from "../../curriculum-clone-delete.mjs";
+import { reverseP0RulesEdits } from "../group-editor-p0/p0-edits.mjs";   // GROUP P0 aligned: reverse the P0 edits before this historical pin
 
 const rules = candidateRules();
-assert.equal(sha(rules).toUpperCase(), "F6B9DE012C7F7D3D0FCE6EFC19D760B3B2E0BCA9C9979811786EDE93C9B17D4A", "proven against the deployed P3-S1 Rules artifact");
+assert.equal(sha(reverseP0RulesEdits(rules)).toUpperCase(), "F6B9DE012C7F7D3D0FCE6EFC19D760B3B2E0BCA9C9979811786EDE93C9B17D4A", "proven against the deployed P3-S1 Rules artifact");
 const env = await makeEnv("demo-p3s5-clone", rules);
 const as = actors(env);
 test.after(async () => env.cleanup());

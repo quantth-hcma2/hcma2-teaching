@@ -1,3 +1,4 @@
+import { reverseP0RulesEdits } from "../group-editor-p0/p0-edits.mjs";   // GROUP P0 aligned: reverse the P0 edits before this historical pin
 // TEST-ONLY (NEVER shipped, never deployed): the FINAL PROPOSED "import freeze" Rules amendment (Architect design gate) applied to an in-memory COPY of the production Rules artifact.
 // Supersedes amended-rules.mjs (first proposal: importer-only while committing - rejected because recovery must not be tied to the original importer).
 //
@@ -41,7 +42,7 @@ export function freezeRules(rules) {
 }
 // The DEPLOYED ruleset text = the candidate with the freeze edits reversed (proves the candidate differs from production by exactly these edits).
 export function deployedRules(candidate) {
-  let out = candidate;
+  let out = reverseP0RulesEdits(candidate);   // GROUP P0 aligned: P0 is reversed first (newest layer)
   for (const [anchor, replacement] of FREEZE_ANCHORS) {
     if (out.split(replacement).length !== 2) throw new Error("freeze edit not present exactly once: " + replacement.slice(0, 70));
     out = out.replace(replacement, () => anchor);

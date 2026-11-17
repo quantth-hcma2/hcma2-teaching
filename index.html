@@ -611,6 +611,7 @@ import { validStoredGroup, ensureGroupMembership } from "./group-membership.mjs"
 // topic authoring/rendering only. Reuses the approved contract/renderer/editor modules exactly
 // as built in GATE 2B-RT-CONTRACT/GATE 2B-RT-EDITOR — no parallel validation or rendering logic.
 import { validateRichText, richTextToPlainText, IMAGE_MIME_TYPES, MAX_IMAGE_BYTES, imagePathMatchesContext } from "./rich-text-contract.mjs";
+import { MAX_BLOCKS as RT_MAX_BLOCKS, MAX_RUNS_PER_BLOCK as RT_MAX_RUNS_PER_BLOCK, MAX_RUN_TEXT_LENGTH as RT_MAX_RUN_TEXT_LENGTH, MAX_TOTAL_TEXT_LENGTH as RT_MAX_TOTAL_TEXT_LENGTH, MAX_SERIALIZED_BYTE_LENGTH as RT_MAX_SERIALIZED_BYTE_LENGTH } from "./rich-text-contract.mjs";   // GROUP P0: limits for the pre-save budget
 import { renderRichText } from "./rich-text-renderer.mjs?v=20260923-e2e-fixes";
 import { timerSeconds, writeTimer } from "./group-classroom-timer.mjs";
 import { mountClassroomPresentation } from "./group-classroom-presentation.mjs";
@@ -1060,6 +1061,38 @@ async function saveSessionInfo(model,values,richPatches){
 // GATE 2B-RT-INTEGRATION: which SESSION_INFO_FIELDS keys have a RichText V1 counterpart, and are
 // therefore rendered/edited via RichTextEditor instead of a plain textarea — groupActivities only.
 const RICH_ROW_KEY={instructions:"instructionsRich",topic:"topicRich"};
+// GROUP P0 (2026-10-15, Owner-approved): pre-save budget, Vietnamese limit messages and save-error classification for
+// Nhiệm vụ chung / Nhiệm vụ nhóm. The limits come from rich-text-contract.mjs. The shared mapError (also injected into
+// Library V2) is NOT changed: these helpers wrap it only for the two Thảo luận nhóm forms.
+const GROUP_P0_LIMITS=Object.freeze({blocks:RT_MAX_BLOCKS,chars:RT_MAX_TOTAL_TEXT_LENGTH,paragraphChars:RT_MAX_RUNS_PER_BLOCK*RT_MAX_RUN_TEXT_LENGTH,runs:RT_MAX_RUNS_PER_BLOCK,runChars:RT_MAX_RUN_TEXT_LENGTH,jsonBytes:RT_MAX_SERIALIZED_BYTE_LENGTH,docBytes:900*1024,requestBytes:9*1024*1024,otherFieldsBytes:2048});
+// The block caps of the Firestore Rules BEFORE the P0 Rules release (V1 20 / V2 40): between the web release and the
+// Rules release a longer field is refused as permission-denied, which must be reported as a server limit.
+const GROUP_P0_PREVIOUS_SERVER_BLOCK_CAP=Object.freeze({1:20,2:40});
+function groupFmt(n){return Number(n).toLocaleString("vi-VN");}
+function groupKiB(n){return (n/1024).toLocaleString("vi-VN",{maximumFractionDigits:1});}
+function groupMiB(n){return (n/1048576).toLocaleString("vi-VN",{maximumFractionDigits:2});}
+function groupFieldLabel(key,group){return key==="instructions"?"Nhiệm vụ chung":`Nhiệm vụ nhóm ${group}`;}
+function groupUtf8Bytes(s){return new TextEncoder().encode(String(s)).length;}
+// Firestore storage-size formula (string = UTF-8 bytes + 1, number 8, boolean/null 1, map = field names + values);
+// Timestamp / FieldValue sentinels are counted generously as 16 bytes.
+function groupFirestoreValueBytes(v){if(v===null||v===undefined||typeof v==="boolean")return 1;if(typeof v==="number")return 8;if(typeof v==="string")return groupUtf8Bytes(v)+1;if(Array.isArray(v))return v.reduce((s,x)=>s+groupFirestoreValueBytes(x),0);if(typeof v==="object"&&Object.getPrototypeOf(v)===Object.prototype)return Object.entries(v).reduce((s,[k,x])=>s+groupUtf8Bytes(k)+1+groupFirestoreValueBytes(x),0);return 16;}
+function groupFirestoreDocBytes(path,data){return String(path).split("/").reduce((s,seg)=>s+groupUtf8Bytes(seg)+1,0)+16+groupFirestoreValueBytes(data)+32;}
+// Read-only statistics of an editor whose export failed (the trusted serializer returns no value then): top-level blocks,
+// characters, longest paragraph and an upper bound of the stored runs per paragraph. Used only to word the message.
+function groupEditorDomStats(editor){const out={blocks:0,chars:0,longestParagraph:0,maxRuns:0};const root=editor&&editor.editableEl;if(!root||!root.querySelectorAll)return out;const blocks=Array.from(root.querySelectorAll("[data-rt-block]")).filter(el=>!(el.parentElement&&el.parentElement.closest("[data-rt-block]")));out.blocks=blocks.length;for(const el of blocks){const kind=el.getAttribute("data-rt-block");if(kind==="paragraph"){let text="",runs=0;for(const child of Array.from(el.childNodes)){if(child.nodeType===1&&child.hasAttribute("data-rt-list-marker"))continue;const t=child.textContent||"";text+=t;if(t)runs+=Math.ceil(Array.from(t).length/GROUP_P0_LIMITS.runChars);}const n=Array.from(text).length;out.chars+=n;out.longestParagraph=Math.max(out.longestParagraph,n);out.maxRuns=Math.max(out.maxRuns,runs);}else if(kind==="table"){el.querySelectorAll('[data-rt-cell="1"]').forEach(cell=>{out.chars+=Array.from(cell.textContent||"").length;});}}return out;}
+function groupRichLimitMessage(label,stats,reason){const L=GROUP_P0_LIMITS,keep=" Nội dung vẫn được giữ.";if(reason==="internal_error")return `"${label}" có thành phần không hợp lệ nên chưa lưu được.${keep}`;if(stats.blocks>L.blocks)return `"${label}" có ${groupFmt(stats.blocks)} đoạn/khối, vượt giới hạn ${groupFmt(L.blocks)}.${keep} Hãy gộp bớt đoạn (kể cả dòng trống) rồi lưu lại.`;if(stats.chars>L.chars)return `"${label}" có ${groupFmt(stats.chars)} ký tự, vượt giới hạn ${groupFmt(L.chars)}.${keep}`;if(stats.longestParagraph>L.paragraphChars)return `"${label}" có một đoạn dài ${groupFmt(stats.longestParagraph)} ký tự, vượt giới hạn ${groupFmt(L.paragraphChars)} ký tự mỗi đoạn. Hãy ngắt thành nhiều đoạn.${keep}`;if(stats.maxRuns>L.runs)return `"${label}" có một đoạn đổi định dạng quá nhiều lần (tối đa ${L.runs} lần mỗi đoạn). Hãy ngắt đoạn hoặc giảm định dạng.${keep}`;return `"${label}" vượt giới hạn dữ liệu cho phép (tối đa ${groupKiB(L.jsonBytes)} KiB; thường do quá nhiều định dạng hoặc ký tự đặc biệt).${keep}`;}
+function groupPasteLimitMessage(label){const L=GROUP_P0_LIMITS;return `Không dán được vào "${label}": nội dung sau khi dán sẽ vượt giới hạn (tối đa ${groupFmt(L.blocks)} đoạn/khối, ${groupFmt(L.chars)} ký tự, ${groupFmt(L.paragraphChars)} ký tự mỗi đoạn). Nội dung hiện có được giữ nguyên.`;}
+function groupShowCreateNotice(message){const el=document.getElementById("gCreateErr");if(!el)return;el.textContent=message;el.classList.remove("hidden");}
+function groupCreateWrites(activityId,commonRich,topicRichValues){const writes=[{label:"Nhiệm vụ chung",path:`groupActivities/${activityId}`,rich:commonRich,data:{instructions:richTextToPlainText(commonRich),instructionsRich:commonRich},allowance:GROUP_P0_LIMITS.otherFieldsBytes}];topicRichValues.forEach((rich,index)=>writes.push({label:`Nhiệm vụ nhóm ${index+1}`,path:`groupActivities/${activityId}/topics/${index+1}`,rich,data:{group:index+1,topic:richTextToPlainText(rich),topicRich:rich},allowance:64}));return writes;}
+function groupEditWrites(model,richPatches){const writes=[];(richPatches||[]).forEach((patch,i)=>{if(!patch)return;const row=model.rows[i];const request={[patch.richKey]:patch.richValue,[patch.plainKey]:patch.plainValue};writes.push({label:groupFieldLabel(patch.plainKey,row.group),path:row.ref.path,rich:patch.richValue,data:{...(row.original||{}),...request},request,allowance:64});});return writes;}
+function groupBudgetProblem(writes){const L=GROUP_P0_LIMITS;let request=0;for(const w of writes||[]){const json=groupUtf8Bytes(JSON.stringify(w.rich));if(json>L.jsonBytes)return `"${w.label}" quá lớn (${groupKiB(json)} KiB / ${groupKiB(L.jsonBytes)} KiB) do quá nhiều định dạng hoặc ký tự đặc biệt. Nội dung vẫn được giữ.`;const doc=groupFirestoreDocBytes(w.path,w.data)+(w.allowance||0);if(doc>L.docBytes)return `"${w.label}" quá lớn để lưu trong một bản ghi (${groupKiB(doc)} KiB / ${groupKiB(L.docBytes)} KiB). Nội dung vẫn được giữ; hãy rút gọn.`;request+=groupFirestoreValueBytes(w.request||w.data)+groupUtf8Bytes(w.path);}if(request>L.requestBytes)return `Tổng nội dung của tất cả các nhóm quá lớn để lưu một lần (${groupMiB(request)} MiB / ${groupMiB(L.requestBytes)} MiB). Nội dung vẫn được giữ; hãy rút gọn một số nhóm.`;return "";}
+function groupPreviousServerCapOverflow(writes){for(const w of writes||[]){const v=w.rich&&w.rich.version,cap=GROUP_P0_PREVIOUS_SERVER_BLOCK_CAP[v],n=w.rich&&Array.isArray(w.rich.blocks)?w.rich.blocks.length:0;if(cap&&n>cap&&n<=GROUP_P0_LIMITS.blocks)return {label:w.label,blocks:n,cap};}return null;}
+function classifyGroupSaveError(e,writes){const code=String(e&&e.code||"");if(code==="permission-denied"){const over=groupPreviousServerCapOverflow(writes);if(over)return `Máy chủ hiện chỉ nhận tối đa ${over.cap} đoạn/khối cho "${over.label}" (${over.cap===20?"nội dung chỉ có văn bản":"nội dung có ảnh/bảng"}); nội dung này có ${groupFmt(over.blocks)}. Nội dung vẫn được giữ; bản nâng cấp máy chủ đang được triển khai — hãy rút gọn tạm thời hoặc thử lại sau.`;return "Tài khoản không có quyền sửa hoạt động này (hoặc hoạt động đã bị xóa/đổi chủ). Nội dung vẫn được giữ.";}if(code==="invalid-argument"&&/maximum entity size|exceeds the maximum/i.test(String(e&&e.message||"")))return "Nội dung vượt giới hạn 1 MiB của một bản ghi. Nội dung vẫn được giữ; hãy rút gọn.";if(code==="unavailable"||code==="deadline-exceeded"||(typeof navigator!=="undefined"&&navigator.onLine===false))return "Mất kết nối. Nội dung vẫn được giữ; hãy thử lưu lại.";if(!code)return (e&&e.message)||mapError(e);return mapError(e);}
+// A create whose acknowledgement was lost may have been applied: the server copy decides (never a second create).
+async function groupCreateAlreadyCommitted(aRef,e){if(!e||!e.code)return false;try{const snap=await getDocFromServer(aRef);return snap.exists()&&snap.data().ownerId===STATE.user?.uid;}catch(err){return false;}}
+// Unsaved images of a closed create/clone form are removed ONLY when the server confirms the activity does not exist
+// (a non-existent activity is refused as permission-denied by the get rule); any other outcome keeps the images.
+async function groupCleanupUnsavedCreateImages(paths,aRef){if(!paths||!paths.size)return;try{const snap=await getDocFromServer(aRef);if(snap.exists())return;}catch(e){if(String(e&&e.code||"")!=="permission-denied")return;}const leftovers=await rollbackNewGroupAssets(paths,aRef.id);if(leftovers.length)toast(`Không thể dọn ${leftovers.length} ảnh thử nghiệm: ${leftovers.join(", ")}`,"err");}
 async function openSessionInfoEditor(kind,id,onSaved){
   let model;
   try{model=await loadSessionInfo(kind,id);}catch(e){toast(e.message || mapError(e),"err");return;}
@@ -1091,7 +1124,7 @@ async function openSessionInfoEditor(kind,id,onSaved){
         const mount=host.querySelector(`#si-${i}-${key}-rt`);
         const uploadScope=key==="instructions"?{scope:"common"}:{scope:"group",group:Number(row.group)};
         const imageContext={ownerId:model.rows[0].original.ownerId,activityId:id,scope:uploadScope.scope,...(uploadScope.scope==="group"?{groupId:uploadScope.group}:{}) ,allowLegacy:true};
-        const editor=new RichTextEditor({container:mount, ariaLabel:esc(labels[key]), onImageUpload:file=>uploadRichImage(file,id,uploadScope),resolveImageUrl:path=>richImageUrl(path,false,imageContext)});
+        const editor=new RichTextEditor({container:mount, ariaLabel:esc(labels[key]), onImageUpload:file=>uploadRichImage(file,id,uploadScope),onLimitExceeded:()=>{const el=host.querySelector("#siError");if(el)el.textContent=groupPasteLimitMessage(groupFieldLabel(key,row.group));},resolveImageUrl:path=>richImageUrl(path,false,imageContext)});
         const stored=row.original?.[richKey];
         if(stored!==undefined && stored!==null && validateRichText(stored,imageContext)) editor.setRichText(stored);
         else editor.setPlainText(row.original?.[key] ?? "");
@@ -1127,7 +1160,7 @@ async function openSessionInfoEditor(kind,id,onSaved){
     const failed=richResults.find(r=>!r.result.ok);
     if(failed){
       const groupSuffix=model.rows[failed.en.rowIndex].group?` ${model.rows[failed.en.rowIndex].group}`:"";
-      error.textContent=`Nội dung "${labels[failed.en.key]}${groupSuffix}" vượt quá giới hạn định dạng cho phép (quá dài hoặc quá nhiều đoạn/định dạng). Vui lòng rút gọn nội dung rồi lưu lại.`;
+      error.textContent=groupRichLimitMessage(groupFieldLabel(failed.en.key,model.rows[failed.en.rowIndex].group),groupEditorDomStats(failed.en.editor),failed.result.reason);
       busy=false; save.disabled=false; cancel.disabled=false;
       return;
     }
@@ -1144,12 +1177,15 @@ async function openSessionInfoEditor(kind,id,onSaved){
         const value=host.querySelector(`#si-${i}-${key}`).value;
         return [key,key==="targetSubmissions"?Number(value):value];
       })));
+    // GROUP P0: pre-save budget (per-field JSON, per-document size, total request) before any Firestore write.
+    const p0Writes=isGroupRich?groupEditWrites(model,richPatches):[];const p0Problem=groupBudgetProblem(p0Writes);
+    if(p0Problem){error.textContent=p0Problem;busy=false;save.disabled=false;cancel.disabled=false;return;}
     host.querySelectorAll("input,textarea").forEach(el=>el.disabled=true);
     try{
       const changed=await saveSessionInfo(model,values,richPatches);closeModal();toast(changed?"Đã lưu thông tin phiên.":"Không có thay đổi cần lưu.","ok");
       if(changed && onSaved) Promise.resolve().then(onSaved).catch(()=>toast("Đã lưu. Hãy tải lại danh sách để xem thông tin mới.","warn"));
     }
-    catch(e){error.textContent=e.code?mapError(e):e.message;}
+    catch(e){error.textContent=e.code?(isGroupRich?classifyGroupSaveError(e,p0Writes):mapError(e)):e.message;}
     finally{busy=false;save.disabled=false;cancel.disabled=false;host.querySelectorAll("input,textarea").forEach(el=>el.disabled=false);}
   };
 }
@@ -2265,7 +2301,7 @@ async function openGroupCreateForm(c,preset=null){
     <div class="flex-between mt-14"><button class="btn btn-ghost" id="gCancel">HỦY</button><button class="btn" id="gCreate">${source?"TẠO BẢN NHÂN":"TẠO HOẠT ĐỘNG"}</button></div>`, true);
   const commonImageContext={ownerId:STATE.user.uid,activityId:aRef.id,scope:"common",allowLegacy:true};
   const commonSourceImageContext={ownerId:STATE.user.uid,activityId:sourceActivityId||aRef.id,scope:"common",allowLegacy:true};
-  const commonEditor=new RichTextEditor({container:host.querySelector("#gInstructionsEditor"),ariaLabel:"Nhiệm vụ chung",onImageUpload:commonUploader,resolveImageUrl:path=>richImageUrl(path,false,source?commonSourceImageContext:commonImageContext)});
+  const commonEditor=new RichTextEditor({container:host.querySelector("#gInstructionsEditor"),ariaLabel:"Nhiệm vụ chung",onImageUpload:commonUploader,onLimitExceeded:()=>groupShowCreateNotice(groupPasteLimitMessage("Nhiệm vụ chung")),resolveImageUrl:path=>richImageUrl(path,false,source?commonSourceImageContext:commonImageContext)});
   if(source){
     host.querySelector("#gClass").value=classes.some(x=>x.id===source.classId)?source.classId:"";
     if(validateRichText(source.instructionsRich,commonSourceImageContext)) commonEditor.setRichText(source.instructionsRich);
@@ -2282,10 +2318,11 @@ async function openGroupCreateForm(c,preset=null){
     topicEditors.forEach(x=>x.destroy()); topicEditors=[];
     const wrap=host.querySelector("#gTopicEditors"); while(wrap.firstChild)wrap.removeChild(wrap.firstChild);
     const count=Math.max(2,Math.min(12,Number(host.querySelector("#gCount").value)||6));
-    for(let i=1;i<=count;i++){const field=document.createElement("div");field.className="field";const label=document.createElement("label");label.textContent=`Nhóm ${i}`;const mount=document.createElement("div");mount.className="rt-editor-host";field.append(label,mount);wrap.appendChild(field);const uploader=async file=>{const block=await uploadRichImage(file,aRef.id,{scope:"group",group:i});uploadedPaths.add(block.storagePath);return block;};const imageContext={ownerId:STATE.user.uid,activityId:aRef.id,scope:"group",groupId:i,allowLegacy:true};const sourceImageContext={ownerId:STATE.user.uid,activityId:sourceActivityId||aRef.id,scope:"group",groupId:i,allowLegacy:true};const editor=new RichTextEditor({container:mount,ariaLabel:`Nhiệm vụ nhóm ${i}`,onImageUpload:uploader,resolveImageUrl:path=>richImageUrl(path,false,source?sourceImageContext:imageContext)});if(validateRichText(topicDrafts[i-1],source?sourceImageContext:imageContext))editor.setRichText(topicDrafts[i-1]);topicEditors.push(editor);}
+    for(let i=1;i<=count;i++){const field=document.createElement("div");field.className="field";const label=document.createElement("label");label.textContent=`Nhóm ${i}`;const mount=document.createElement("div");mount.className="rt-editor-host";field.append(label,mount);wrap.appendChild(field);const uploader=async file=>{const block=await uploadRichImage(file,aRef.id,{scope:"group",group:i});uploadedPaths.add(block.storagePath);return block;};const imageContext={ownerId:STATE.user.uid,activityId:aRef.id,scope:"group",groupId:i,allowLegacy:true};const sourceImageContext={ownerId:STATE.user.uid,activityId:sourceActivityId||aRef.id,scope:"group",groupId:i,allowLegacy:true};const editor=new RichTextEditor({container:mount,ariaLabel:`Nhiệm vụ nhóm ${i}`,onImageUpload:uploader,onLimitExceeded:()=>groupShowCreateNotice(groupPasteLimitMessage(`Nhiệm vụ nhóm ${i}`)),resolveImageUrl:path=>richImageUrl(path,false,source?sourceImageContext:imageContext)});if(validateRichText(topicDrafts[i-1],source?sourceImageContext:imageContext))editor.setRichText(topicDrafts[i-1]);topicEditors.push(editor);}
   }
   renderCreateTopicEditors(); host.querySelector("#gCount").addEventListener("change",renderCreateTopicEditors);
-  modalCloseCleanup=()=>{commonEditor.destroy();topicEditors.forEach(x=>x.destroy());if(!committed)void rollbackNewGroupAssets(uploadedPaths,aRef.id).then(leftovers=>{if(leftovers.length)toast(`Không thể dọn ${leftovers.length} ảnh thử nghiệm: ${leftovers.join(", ")}`,"err");});};
+  modalCloseCleanup=()=>{commonEditor.destroy();topicEditors.forEach(x=>x.destroy());if(!committed)void groupCleanupUnsavedCreateImages(uploadedPaths,aRef);};
+  let groupP0Writes=[]; // GROUP P0: rich writes of the latest save attempt (error classification)
   $("#gCancel").onclick=closeModal;
   $("#gCreate").onclick=async()=>{
     const title=$("#gTitle").value.trim();
@@ -2297,7 +2334,7 @@ async function openGroupCreateForm(c,preset=null){
     $("#gCreate").disabled=true;
     try{
       const commonResult=commonEditor.getRichText(); const topicResults=topicEditors.map(editor=>editor.getRichText());
-      if(!commonResult.ok || topicResults.some(result=>!result.ok)) throw new Error("Nội dung nhiệm vụ vượt giới hạn cho phép.");
+      {const p0All=[commonResult,...topicResults],p0Failed=p0All.findIndex(result=>!result.ok);if(p0Failed>=0)throw new Error(groupRichLimitMessage(p0Failed?`Nhiệm vụ nhóm ${p0Failed}`:"Nhiệm vụ chung",groupEditorDomStats(p0Failed?topicEditors[p0Failed-1]:commonEditor),p0All[p0Failed].reason));}
       const code=await groupUniqueCode();
       let commonRich=commonResult.value;
       let topicRichValues=topicResults.map(result=>result.value);
@@ -2307,6 +2344,7 @@ async function openGroupCreateForm(c,preset=null){
         for(let index=0;index<topicResults.length;index++) topicRichValues.push(await cloneGroupRichImages(topicResults[index].value,{sourceActivityId,targetActivityId:aRef.id,scope:"group",group:index+1,copied:new Map(),uploadedPaths}));
       }
       if(!validateRichText(commonRich,commonImageContext) || topicRichValues.some((rich,index)=>!validateRichText(rich,{ownerId:STATE.user.uid,activityId:aRef.id,scope:"group",groupId:index+1,allowLegacy:true}))) throw new Error("Nội dung sau khi sao chép không đúng phạm vi phiên mới.");
+      groupP0Writes=groupCreateWrites(aRef.id,commonRich,topicRichValues);{const p0Problem=groupBudgetProblem(groupP0Writes);if(p0Problem)throw new Error(p0Problem);}
       const batch=writeBatch(db);
       batch.set(aRef,{
         ownerId:STATE.user.uid,
@@ -2325,10 +2363,9 @@ async function openGroupCreateForm(c,preset=null){
       committed=true;
       closeModal(); window.location.hash="#/group/"+encodeURIComponent(aRef.id);
     }catch(e){
-      const leftovers=await rollbackNewGroupAssets(uploadedPaths,aRef.id);
-      uploadedPaths.clear(); leftovers.forEach(path=>uploadedPaths.add(path));
-      const detail=leftovers.length?` Tệp thử nghiệm còn sót cần dọn an toàn: ${leftovers.join(", ")}`:"";
-      $("#gCreateErr").textContent=mapError(e)+detail;$("#gCreateErr").classList.remove("hidden");
+      if(await groupCreateAlreadyCommitted(aRef,e)){committed=true;closeModal();window.location.hash="#/group/"+encodeURIComponent(aRef.id);return;}
+      // GROUP P0: a failed save keeps every uploaded image (the open editors still reference them); see groupCleanupUnsavedCreateImages.
+      $("#gCreateErr").textContent=classifyGroupSaveError(e,groupP0Writes);$("#gCreateErr").classList.remove("hidden");
     }
     finally{$("#gCreate") && ($("#gCreate").disabled=false);}
   };

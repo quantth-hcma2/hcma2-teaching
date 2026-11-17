@@ -12,9 +12,10 @@ import { createOrganizationWriteContract } from "../../organization-write-contra
 import { createOrganizationQueries } from "../../organization-queries.mjs";
 import { createMembershipWriter } from "../../organization-membership-view.mjs";
 import { createActiveOrganizationLookup, enrollTeacherInOrganizations } from "../../teacher-organization-enrollment.mjs";
+import { reverseP0RulesEdits } from "../group-editor-p0/p0-edits.mjs";   // GROUP P0 aligned: reverse the P0 edits before this historical pin
 
 const rules = candidateRules();
-assert.equal(sha(rules).toUpperCase(), "F6B9DE012C7F7D3D0FCE6EFC19D760B3B2E0BCA9C9979811786EDE93C9B17D4A", "proven against the approved P3-S1 Rules artifact");
+assert.equal(sha(reverseP0RulesEdits(rules)).toUpperCase(), "F6B9DE012C7F7D3D0FCE6EFC19D760B3B2E0BCA9C9979811786EDE93C9B17D4A", "proven against the approved P3-S1 Rules artifact");
 const env = await makeEnv("demo-o2-enrollment", rules);
 await seedWorld(env);
 await env.withSecurityRulesDisabled(async (ctx) => {

@@ -305,7 +305,7 @@ test("E: constructor-like keys make the document invalid -> legacy fallback", ()
 });
 
 test("E: oversized run text makes the document invalid -> legacy fallback", () => {
-  assertWholeDocumentFallback(doc(paragraph(run("a".repeat(501)))));
+  assertWholeDocumentFallback(doc(paragraph(run("a".repeat(1001)))));   // GROUP P0 aligned: the run limit is 1,000
 });
 
 test("E: oversized block count makes the document invalid -> legacy fallback", () => {

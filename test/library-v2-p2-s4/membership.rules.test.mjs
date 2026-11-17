@@ -10,9 +10,10 @@ import {
 import { createOrganizationWriteContract } from "../../organization-write-contract.mjs";
 import { createOrganizationQueries } from "../../organization-queries.mjs";
 import { createMembershipWriter, createTeacherEmailSearchQuery, planMembershipAdditions, availableMemberActions, nextStatusForAction } from "../../organization-membership-view.mjs";
+import { reverseP0RulesEdits } from "../group-editor-p0/p0-edits.mjs";   // GROUP P0 aligned: reverse the P0 edits before this historical pin
 
 const rules = candidateRules();
-assert.equal(sha(rules).toUpperCase(), "F6B9DE012C7F7D3D0FCE6EFC19D760B3B2E0BCA9C9979811786EDE93C9B17D4A", "proven against the approved P3-S1 Rules artifact");
+assert.equal(sha(reverseP0RulesEdits(rules)).toUpperCase(), "F6B9DE012C7F7D3D0FCE6EFC19D760B3B2E0BCA9C9979811786EDE93C9B17D4A", "proven against the approved P3-S1 Rules artifact");
 const env = await makeEnv("demo-p2s4-membership", rules);
 await seedWorld(env);
 // 60 additional active teachers (candidates), 2 suspended and 1 pending teacher, plus 130 existing members in orgA for paging.

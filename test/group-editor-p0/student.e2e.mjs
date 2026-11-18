@@ -116,7 +116,10 @@ try {
   });
 
   await step("ST-4 classroom presentation (Phóng to) shows the long Nhiệm vụ chung complete and in order", async () => {
-    await page.click("#gCommonExpand"); await page.waitForFunction(() => document.querySelector("dialog.classroom-presentation")?.open, null, { timeout: 30000 });
+    // P0-ON-50DC011 (Owner post-review R1, Gemini R1): wait until the TEACHER page itself shows the ST-3 update (renderCommonInstructions
+    // updates #gLiveInstructions and the presentation together) before opening the presentation; the presentation assertion below is unchanged,
+    // so a presentation that still shows the old text after the teacher card updated still FAILS.
+    await page.waitForFunction(() => (document.querySelector("#gLiveInstructions")?.innerText || "").includes("CẬP NHẬT TRỰC TIẾP"), null, { timeout: 30000 });    await page.click("#gCommonExpand"); await page.waitForFunction(() => document.querySelector("dialog.classroom-presentation")?.open, null, { timeout: 30000 });
     const text = await page.evaluate(() => document.querySelector("dialog.classroom-presentation [data-content]").innerText);
     assert.equal(inOrder(text, "Chung", 159), "ok"); assert.ok(text.includes("CẬP NHẬT TRỰC TIẾP"));
     await page.click("dialog.classroom-presentation [data-close]");

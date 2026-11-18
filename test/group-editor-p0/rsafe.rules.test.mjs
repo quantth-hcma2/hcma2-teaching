@@ -13,10 +13,14 @@ import { reverseP0RulesEdits, buildRsafeRules } from "./p0-edits.mjs";
 
 const PORT = Number(process.env.GROUP_P0_EMULATOR_PORT || 8398);
 assert.notEqual(PORT, 8080);
-const PREVIOUS = reverseP0RulesEdits(readFileSync(new URL("../../firestore.rules.production-candidate", import.meta.url), "utf8"));
-const RSAFE = readFileSync(new URL("./rsafe.firestore.rules", import.meta.url), "utf8");
+// P0-ON-50DC011 (Owner post-review R1): GROUP_P0_RULES_TARGET=PROD runs the SAME tests on the Production rollback Rules rebuilt on the
+// live baseline a9d69b7b (R-SAFE-PROD 571b9f29, GROUP_P0_PROD_RSAFE_FILE) with the previous = R-P0-PROD reversed = a9d69b7b; hash-pinned.
+const PROD = process.env.GROUP_P0_RULES_TARGET === "PROD";
+const PREVIOUS = reverseP0RulesEdits(PROD ? readFileSync(process.env.GROUP_P0_PROD_RULES_FILE || "", "utf8") : readFileSync(new URL("../../firestore.rules.production-candidate", import.meta.url), "utf8"));
+const RSAFE = PROD ? readFileSync(process.env.GROUP_P0_PROD_RSAFE_FILE || "", "utf8") : readFileSync(new URL("./rsafe.firestore.rules", import.meta.url), "utf8");
 const sha = (s) => createHash("sha256").update(s).digest("hex").toUpperCase();
-assert.equal(sha(PREVIOUS), "F6B9DE012C7F7D3D0FCE6EFC19D760B3B2E0BCA9C9979811786EDE93C9B17D4A", "built on the deployed ruleset 02ca5a30");
+assert.equal(sha(PREVIOUS), PROD ? "A9D69B7BB6F9A9233087819C83092CF6D1EAFE9FF1A06E7EAE90FCB01D19EBCF" : "F6B9DE012C7F7D3D0FCE6EFC19D760B3B2E0BCA9C9979811786EDE93C9B17D4A", PROD ? "built on the live Production ruleset a9d69b7b" : "built on the deployed ruleset 02ca5a30");
+if (PROD) assert.equal(sha(RSAFE), "571B9F297116C032A67A2BD0477BB92C3D204492367402D74C43D5C45CB6A9F0", "PROD target = R-SAFE-PROD 571b9f29");
 assert.equal(RSAFE, buildRsafeRules(PREVIOUS), "the artifact is exactly the previous ruleset + the pinned R-SAFE edits");
 
 const para = () => ({ type: "paragraph", runs: [{ text: "x" }] });

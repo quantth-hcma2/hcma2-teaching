@@ -12,9 +12,13 @@ import { reverseP0RulesEdits } from "./p0-edits.mjs";
 
 const PORT = Number(process.env.GROUP_P0_EMULATOR_PORT || 8398);
 assert.notEqual(PORT, 8080, "never the shared default emulator port");
-const P0_RULES = readFileSync(new URL("../../firestore.rules.production-candidate", import.meta.url), "utf8");
+// P0-ON-50DC011 (Owner post-review R1): GROUP_P0_RULES_TARGET=PROD runs the SAME tests on the Production P0 Rules rebuilt on the
+// live baseline a9d69b7b (R-P0-PROD 1fc4dcfb, file given by GROUP_P0_PROD_RULES_FILE); both files are hash-pinned (fail-closed).
+const PROD = process.env.GROUP_P0_RULES_TARGET === "PROD";
+const P0_RULES = PROD ? readFileSync(process.env.GROUP_P0_PROD_RULES_FILE || "", "utf8") : readFileSync(new URL("../../firestore.rules.production-candidate", import.meta.url), "utf8");
+if (PROD) assert.equal(createHash("sha256").update(P0_RULES).digest("hex").toUpperCase(), "1FC4DCFB7B4E2010698E4B8445978875A04C1E78E96C0C125A4C4ED041597AAD", "PROD target = R-P0-PROD 1fc4dcfb");
 const PREVIOUS_RULES = reverseP0RulesEdits(P0_RULES);
-assert.equal(createHash("sha256").update(PREVIOUS_RULES).digest("hex").toUpperCase(), "F6B9DE012C7F7D3D0FCE6EFC19D760B3B2E0BCA9C9979811786EDE93C9B17D4A", "previous = the deployed ruleset 02ca5a30");
+assert.equal(createHash("sha256").update(PREVIOUS_RULES).digest("hex").toUpperCase(), PROD ? "A9D69B7BB6F9A9233087819C83092CF6D1EAFE9FF1A06E7EAE90FCB01D19EBCF" : "F6B9DE012C7F7D3D0FCE6EFC19D760B3B2E0BCA9C9979811786EDE93C9B17D4A", PROD ? "previous = the live Production ruleset a9d69b7b (F6B9 + Mini Game)" : "previous = the deployed ruleset 02ca5a30");
 
 const para = (text = "x", extra = {}) => ({ type: "paragraph", runs: text ? [{ text, ...extra }] : [], });
 const rich = (n, version = 1) => ({ version, blocks: Array.from({ length: n }, () => para()) });

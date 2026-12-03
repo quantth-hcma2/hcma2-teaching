@@ -319,7 +319,7 @@ test("E: oversized run count per block makes the document invalid -> legacy fall
 });
 
 test("E: unsupported version makes the document invalid -> legacy fallback, never partially interpreted", () => {
-  assertWholeDocumentFallback({ version: 2, blocks: [{ type: "paragraph", runs: [{ text: "safe looking text" }] }] });
+  assertWholeDocumentFallback({ version: 3, blocks: [{ type: "paragraph", runs: [{ text: "safe looking text" }] }] });
   assertWholeDocumentFallback({ version: 0, blocks: [{ type: "paragraph", runs: [{ text: "x" }] }] });
 });
 

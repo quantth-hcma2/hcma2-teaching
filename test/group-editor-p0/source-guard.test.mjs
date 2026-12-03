@@ -19,6 +19,20 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 // REPLAY (P0-REPLAY-AB): the slice is replayed on origin/main ce89869 (Library V2 P4-S5). There the contract, the Rules candidate and the editor are
 // byte-identical to c6c66ed (the production web release), so every byte statement below keeps its meaning; index.html also carries the three S5 pairs.
 const BASE = "50dc011ccc1eba42dfb343071345a62f34e1c124";                                   // P0-ON-50DC011: replay base = origin/main 50dc011 (Mini Game D3); was ce898696 (P4-S5), before that c6c66ed (P4-S4)
+// Preserve the original P0 byte checks against the reviewed P0 SHA. The merge
+// already brought Main's Mini Game updates, so Issue #2 is scoped from the merge.
+const P0_REVIEWED = "5e9f798752e6833a85d6cddbb126a16e7e8b02ec";
+const WORD_PASTE_BASE = "391bca814553bb58cac20d029759b2ff4c301f10";
+const WORD_PASTE_MODIFIED = new Set([
+  "index.html", "package.json", "package-lock.json", "rich-text-editor.mjs",
+  "test/gate2b-rt-contract/renderer.test.mjs", "test/gate2b-rt-editor/serializer.test.mjs",
+  "test/gate2b-rt-integration/source-guard.test.mjs", "test/gate2b-rt-rules/richtext-boundary.test.mjs",
+  "test/group-editor-p0/source-guard.test.mjs"
+]);
+const WORD_PASTE_ADDED = new Set([
+  "rich-text-paste-html.mjs", "test/group-word-paste/paste.test.mjs",
+  "test/group-word-paste/word.html", "test/group-word-paste/word.rtf"
+]);
 const BASE_RULES_SHA = "F6B9DE012C7F7D3D0FCE6EFC19D760B3B2E0BCA9C9979811786EDE93C9B17D4A";  // the repo Rules candidate at the base (unchanged since ce898696); NOTE live Production is now a9d69b7b (= this + the Mini Game block, deployed outside the repo) - the Production P0 Rules are built separately (A-2: R-P0-PROD 1fc4dcfb)
 const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 const gitBuf = (rev, p) => execFileSync("git", ["show", rev + ":" + p], { cwd: root, maxBuffer: 64 * 1024 * 1024 });
@@ -32,7 +46,7 @@ const timerAudioOk = (p) => Object.hasOwn(TIMER_AUDIO_10S, p) && sha(readFileSyn
 // allow-list by exact names, or moves a limit-boundary fixture to the new approved limit). Their exact changes are pinned
 // by P0_ALIGNED_TEST_DIFF_SHA (generated) and checked below, so no aligned test can change further unnoticed.
 const ALIGNED_TESTS = new Set(P0_ALIGNED_TESTS);
-const changedLines = (f) => git("diff", "-U0", "--no-color", BASE, "--", f).split("\n")
+const changedLines = (f) => git("diff", "-U0", "--no-color", BASE, P0_REVIEWED, "--", f).split("\n")
   .filter((l) => (l.startsWith("+") || l.startsWith("-")) && !l.startsWith("+++") && !l.startsWith("---"));
 
 test("ALIGNMENT PINS: every aligned historical test differs from the replay base by exactly its pinned change (SHA-256 of the changed lines); each one is marked GROUP P0", () => {
@@ -47,22 +61,33 @@ test("ALIGNMENT PINS: every aligned historical test differs from the replay base
   }
 });
 
-test("SCOPE: only the three product files, the aligned historical tests and test/group-editor-p0/* differ from the replay base", () => {
-  const changed = git("diff", "--name-status", BASE).split("\n").filter(Boolean).map((l) => l.split("\t"));
-  const untracked = git("ls-files", "--others", "--exclude-standard").split("\n").filter(Boolean).map((p) => ["A", p]);
-  const all = [...changed, ...untracked];
+const changes = (...refs) => git("diff", "--name-status", ...refs).trim().split("\n")
+  .filter(Boolean).map(line => line.split("\t"));
+
+test("SCOPE: original P0 slice touches only its product files, aligned tests and approved additions", () => {
+  const all = changes(BASE, P0_REVIEWED);
   for (const [status, p] of all) {
-    if (status === "A") assert.ok(/^test\/group-editor-p0\/[A-Za-z0-9._-]+$/.test(p) || timerAudioOk(p), "added outside the allow-list: " + p);   // TIMER-AUDIO-10S: + the pinned latency test
-    else if (status === "M") assert.ok(PRODUCT_EDITED.has(p) || ALIGNED_TESTS.has(p) || timerAudioOk(p), "modified outside the allow-list: " + p);   // TIMER-AUDIO-10S: + the pinned timer module
-    else assert.fail("only additions and approved modifications are allowed: " + status + " " + p);
+    if (status === "A") assert.ok(/^test\/group-editor-p0\/[A-Za-z0-9._-]+$/.test(p) || timerAudioOk(p), "added outside the P0 allow-list: " + p);
+    else if (status === "M") assert.ok(PRODUCT_EDITED.has(p) || ALIGNED_TESTS.has(p) || timerAudioOk(p), "modified outside the P0 allow-list: " + p);
+    else assert.fail("unexpected P0 change: " + status + " " + p);
   }
-  for (const p of PRODUCT_EDITED) assert.ok(all.some(([, q]) => q === p), p + " is part of the slice");
+  for (const p of PRODUCT_EDITED) assert.ok(all.some(([, q]) => q === p), p + " is part of the original slice");
+});
+
+test("SCOPE: Issue #2 changes only the editor, its mount points, and the approved test files and dependencies", () => {
+  const untracked = git("ls-files", "--others", "--exclude-standard").trim().split("\n")
+    .filter(Boolean).map(p => ["A", p]);
+  for (const [status, p] of [...changes(WORD_PASTE_BASE), ...untracked]) {
+    const allowed = status === "A" ? WORD_PASTE_ADDED.has(p) : status === "M" && WORD_PASTE_MODIFIED.has(p);
+    assert.ok(allowed, `change outside Issue #2 scope: ${status} ${p}`);
+  }
 });
 
 test("EDITS: reversing the P0 pairs restores the exact replay-base bytes of the three product files; applying them to the replay base reproduces the tree", () => {
   assert.equal(CONTRACT_EDITS_P0.length, 2); assert.equal(RULES_EDITS_P0.length, 1); assert.equal(INDEX_EDITS_P0.length, 12);
   for (const [file, reverse, apply] of [["rich-text-contract.mjs", reverseP0ContractEdits, applyP0ContractEdits], ["firestore.rules.production-candidate", reverseP0RulesEdits, applyP0RulesEdits], ["index.html", reverseP0IndexEdits, applyP0IndexEdits]]) {
-    const base = gitBuf(BASE, file).toString("utf8"), now = text(file);
+    const base = gitBuf(BASE, file).toString("utf8");
+    const now = file === "index.html" ? gitBuf(P0_REVIEWED, file).toString("utf8") : text(file);
     assert.equal(sha(Buffer.from(reverse(now), "utf8")), sha(gitBuf(BASE, file)), file + ": reversal restores the replay base");
     assert.equal(apply(base), now, file + ": applying the pairs to the replay base reproduces the working tree");
     assert.equal(reverse(base), base, file + ": reversal is idempotent on the baseline");
@@ -88,17 +113,21 @@ test("RULES: only the two RichText block caps change (V1 20 -> 160, V2 40 -> 160
   ]);
 });
 
-test("INDEX: shared helpers untouched (mapError, toast, openModal/closeModal, saveSessionInfo, Library V2 wiring); no dynamic import added; the RichText modules are imported exactly as before", () => {
-  const base = gitBuf(BASE, "index.html").toString("utf8"), now = text("index.html");
+test("INDEX: shared helpers untouched (mapError, toast, openModal/closeModal, saveSessionInfo, Library V2 wiring); no dynamic import added; only the editor cache token and the three paste notice hooks change", () => {
+  const base = gitBuf(WORD_PASTE_BASE, "index.html").toString("utf8"), now = text("index.html");
   const slice = (src, a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
   for (const [a, b] of [["function mapError(", "/* ---------------- Trạng thái toàn cục"], ["function toast(", "function debounce("], ["let modalCloseCleanup=null;", "// Gate 1A: field-level conflict checks"], ["async function saveSessionInfo(", "// GATE 2B-RT-INTEGRATION: which SESSION_INFO_FIELDS"], ["function adminOrganizations(c){", "// P2-S4: ordinary membership management"]]) {
     assert.ok(now.includes(a), a); assert.equal(slice(now, a, b), slice(base, a, b), "unchanged: " + a);
   }
   assert.equal((now.match(/import\(/g) || []).length, (base.match(/import\(/g) || []).length, "no new dynamic import()");
-  for (const line of ['import { renderRichText } from "./rich-text-renderer.mjs?v=20260923-e2e-fixes";', 'import { RichTextEditor } from "./rich-text-editor.mjs?v=20260923-e2e-fixes";', 'import { validateRichText, richTextToPlainText, IMAGE_MIME_TYPES, MAX_IMAGE_BYTES, imagePathMatchesContext } from "./rich-text-contract.mjs";']) assert.ok(now.includes(line), line);
+  for (const line of ['import { renderRichText } from "./rich-text-renderer.mjs?v=20260923-e2e-fixes";', 'import { RichTextEditor } from "./rich-text-editor.mjs?v=group-word-paste";', 'import { validateRichText, richTextToPlainText, IMAGE_MIME_TYPES, MAX_IMAGE_BYTES, imagePathMatchesContext } from "./rich-text-contract.mjs";']) assert.ok(now.includes(line), line);
   assert.ok(!now.includes("rich-text-contract.mjs?v="), "the contract module keeps ONE module URL (no cache token)");
-  const removed = git("diff", "-U0", "--no-color", BASE, "--", "index.html").split("\n").filter((l) => l.startsWith("-") && !l.startsWith("---")).length;
-  assert.ok(removed <= 12, "index.html removed lines: " + removed);
+  const editNotice = 'onPasteNotice:messages=>{const el=host.querySelector("#siError");if(el)el.textContent=messages.join(" ");},';
+  const createNotice = 'onPasteNotice:messages=>groupShowCreateNotice(messages.join(" ")),';
+  assert.equal(now.split(editNotice).length - 1, 1);
+  assert.equal(now.split(createNotice).length - 1, 2);
+  assert.equal(now.replace("?v=group-word-paste", "?v=20260923-e2e-fixes")
+    .replace(editNotice, "").replaceAll(createNotice, ""), base);
 });
 
 test("IMAGES: no Thảo luận nhóm save path deletes Storage objects; cleanup of unsaved create images requires the server to confirm the activity does not exist", () => {
@@ -114,20 +143,22 @@ test("IMAGES: no Thảo luận nhóm save path deletes Storage objects; cleanup 
   assert.ok(!/rollbackNewGroupAssets|deleteObject/.test(edit), "the edit form never deletes images");
 });
 
-test("UNTOUCHED: every RichText module except the contract, every group module, every Library V2 module, dependencies, vendor and the legacy Rules file are byte-identical", () => {
-  const files = git("ls-files").split("\n").filter(Boolean).filter((p) => !p.startsWith("test/") && !PRODUCT_EDITED.has(p));
+test("UNTOUCHED: product modules outside Issue #2, vendor assets and Rules match the target branch bytes", () => {
+  const files = git("ls-tree", "-r", "--name-only", WORD_PASTE_BASE).split("\n")
+    .filter(p => p && !p.startsWith("test/") && !WORD_PASTE_MODIFIED.has(p));
   assert.ok(files.length > 50);
-  for (const f of files) assert.equal(sha(readFileSync(root + f)), Object.hasOwn(TIMER_AUDIO_10S, f) ? TIMER_AUDIO_10S[f] : sha(gitBuf(BASE, f)), f + " unchanged");   // TIMER-AUDIO-10S: the timer module is byte-pinned instead
+  for (const p of files) assert.equal(sha(readFileSync(root + p)), sha(gitBuf(WORD_PASTE_BASE, p)), p + " unchanged");
 });
 
 test("P0.1 EDITOR: rich-text-editor.mjs differs from c6c66ed by EXACTLY the four pinned P0.1 pairs (reversal restores the bytes; applying them to c6c66ed reproduces the tree); serializer / renderer / contract logic untouched", () => {
   assert.equal(EDITOR_EDITS_P01.length, 4);
-  const base = gitBuf(BASE, "rich-text-editor.mjs").toString("utf8"), now = text("rich-text-editor.mjs");
-  assert.equal(sha(Buffer.from(reverseP01EditorEdits(now), "utf8")), sha(gitBuf(BASE, "rich-text-editor.mjs")));
-  assert.equal(applyP01EditorEdits(base), now);
-  const removed = git("diff", "-U0", "--no-color", BASE, "--", "rich-text-editor.mjs").split("\n").filter((l) => l.startsWith("-") && !l.startsWith("---"));
+  const base = gitBuf(BASE, "rich-text-editor.mjs").toString("utf8");
+  const p0 = gitBuf(P0_REVIEWED, "rich-text-editor.mjs").toString("utf8");
+  assert.equal(sha(Buffer.from(reverseP01EditorEdits(p0), "utf8")), sha(gitBuf(BASE, "rich-text-editor.mjs")));
+  assert.equal(applyP01EditorEdits(base), p0);
+  const removed = git("diff", "-U0", "--no-color", BASE, P0_REVIEWED, "--", "rich-text-editor.mjs").split("\n").filter((l) => l.startsWith("-") && !l.startsWith("---"));
   assert.equal(removed.length, 1, "only the single full-pass call line is rewritten");
-  assert.ok(now.includes("else this._normalizeAllBlocks();"), "the full pass remains the fallback");
+  assert.ok(text("rich-text-editor.mjs").includes("else this._normalizeAllBlocks();"), "the full pass remains the fallback");
   for (const f of ["rich-text-editor-serializer.mjs", "rich-text-renderer.mjs"]) assert.equal(sha(readFileSync(root + f)), sha(gitBuf(BASE, f)), f + " unchanged");
 });
 

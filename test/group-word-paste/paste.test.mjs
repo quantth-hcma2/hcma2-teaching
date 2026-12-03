@@ -127,7 +127,7 @@ test("mixed paste locks while uploading sequentially and omits a failed image wi
     onImageUpload: async file => {
       files.push(file);
       assert.equal(editor.rootEl.querySelector('[role="status"]').textContent, "Đang dán…");
-      assert.equal(editor.editableEl.querySelector("[data-rt-text-region]").getAttribute("contenteditable"), "false");
+      assert.equal(editor.editableEl.getAttribute("contenteditable"), "false");
       if (files.length === 2) throw Error("upload failed");
       return imageBlock({ mimeType: file.type, size: file.size, name: file.name });
     }

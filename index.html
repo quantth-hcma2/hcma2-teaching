@@ -103,19 +103,26 @@ textarea{min-height:88px; resize:vertical;}
 .rt-editor-host [data-rt-toolbar] select{width:auto; min-height:30px; padding:2px 6px;}
 .rt-editor-host [data-rt-toolbar] [data-rt-toolbar-group]{display:inline-flex; gap:6px; align-items:center; padding-right:8px; margin-right:2px; border-right:1px solid var(--border);}
 .rt-editor-host [data-rt-toolbar] [data-rt-toolbar-group]:last-child{border-right:none; padding-right:0; margin-right:0;}
-.rt-editor-host [data-rt-editable]{min-height:88px; padding:16px 24px; outline:none;}
-/* Consecutive paragraphs now share one continuous contenteditable text region (GATE 2B-RT
-   continuous-text candidate) — the region itself, not the non-editable [data-rt-editable]
-   wrapper, is what actually receives focus, so the visible focus ring moves here with it. */
-.rt-editor-host [data-rt-text-region]{outline:none; padding:0 8px;}
-.rt-editor-host [data-rt-text-region]:focus{box-shadow:inset 0 0 0 2px var(--brand);}
-.rt-editor-host [data-rt-block="image"],.rt-editor-host [data-rt-block="table"]{margin:10px 0;padding:10px;border:1px dashed var(--border);border-radius:8px;background:#f8fafc;}
-.rt-editor-host [data-rt-block="image"] input{width:min(420px,70%);margin:0 8px;}
-.rt-editor-host [data-rt-block="table"]{overflow:auto;}
-.rt-editor-host [data-rt-block="table"] table{min-width:100%;border-collapse:collapse;margin-bottom:8px;}
-.rt-editor-host [data-rt-block="table"] td{border:1px solid var(--border);padding:3px;}
-.rt-editor-host [data-rt-block="table"] [data-rt-cell]{min-width:120px;min-height:48px;outline:none;padding:6px;white-space:pre-wrap;}
-.rt-editor-host [data-rt-block] button{width:auto;margin:4px;padding:4px 8px;}
+.rt-editor-host [data-rt-editable]{min-height:88px;padding:16px clamp(10px,4vw,24px);outline:none;overflow-wrap:anywhere;}
+.rt-editor-host [data-rt-editable]:focus-visible{box-shadow:inset 0 0 0 2px var(--brand);}
+.rt-editor-host [data-rt-caret-paragraph]{min-height:1.25em;}
+.rt-editor-host [data-rt-block="image"],.rt-editor-host [data-rt-block="table"]{margin:8px 0;max-width:100%;border-radius:4px;outline:none;}
+.rt-editor-host [data-rt-block][data-rt-selected],.rt-editor-host [data-rt-block]:focus-visible{outline:2px solid #2563eb;outline-offset:2px;}
+.rt-editor-host [data-rt-block="image"]{min-height:44px;cursor:pointer;}
+.rt-editor-host [data-rt-block="image"] img{display:block;max-width:100%;height:auto;margin:auto;}
+.rt-editor-host [data-rt-block="table"] table{width:100%;table-layout:fixed;border-collapse:collapse;}
+.rt-editor-host [data-rt-block="table"] td{border:1px solid var(--border);padding:0;vertical-align:top;}
+.rt-editor-host [data-rt-cell]{min-width:0;min-height:44px;padding:6px;white-space:pre-wrap;overflow-wrap:anywhere;outline:none;}
+.rt-editor-host [data-rt-cell]:focus{box-shadow:inset 0 0 0 2px #2563eb;}
+.rt-editor-host [data-rt-island-tools]{position:fixed;z-index:2;max-height:40vh;overflow:auto;padding:4px;background:#fff;border:1px solid var(--border);border-radius:8px;box-shadow:0 3px 12px #0f172a26;}
+.rt-editor-host [data-rt-island-tools] > div:not([hidden]){display:flex;flex-wrap:wrap;gap:4px;align-items:center;}
+.rt-editor-host [data-rt-island-tools] button{width:auto;min-width:44px;min-height:44px;padding:4px 8px;border:1px solid var(--border);border-radius:6px;background:#fff;cursor:pointer;}
+.rt-editor-host [data-rt-island-tools] input:not([hidden]){flex:1 1 160px;min-width:0;}
+.rt-editor-host [data-rt-island-tools] :focus-visible{outline:2px solid #2563eb;outline-offset:1px;}
+@media(max-width:480px){
+  .rt-editor-host [data-rt-toolbar] [data-rt-toolbar-group]{flex-wrap:wrap;max-width:100%;}
+  .rt-editor-host [data-rt-toolbar] :is(button,select){min-width:44px;min-height:44px;}
+}
 .rt-image{margin:12px 0;text-align:center}.rt-image img{display:block;max-width:100%;height:auto;margin:auto;border-radius:8px}.rt-image figcaption{font-size:13px;color:var(--mut);margin-top:5px}.rt-image-error:before{content:"Không tải được ảnh";color:var(--danger)}
 .rt-table-wrap{max-width:100%;overflow-x:auto;margin:12px 0}.rt-table{border-collapse:collapse;min-width:320px}.rt-table td{border:1px solid var(--border);padding:8px;white-space:pre-wrap;vertical-align:top}
 .hint{font-size:12.5px; color:var(--text-mute); margin-top:4px;}
@@ -615,7 +622,7 @@ import { MAX_BLOCKS as RT_MAX_BLOCKS, MAX_RUNS_PER_BLOCK as RT_MAX_RUNS_PER_BLOC
 import { renderRichText } from "./rich-text-renderer.mjs?v=20260923-e2e-fixes";
 import { timerSeconds, writeTimer } from "./group-classroom-timer.mjs";
 import { mountClassroomPresentation } from "./group-classroom-presentation.mjs";
-import { RichTextEditor } from "./rich-text-editor.mjs?v=group-word-paste";
+import { RichTextEditor } from "./rich-text-editor.mjs?v=group-continuous-page";
 import { resolveCandidateEnvironment, candidateGroupJoinUrl } from "./app-environment.mjs?v=20260923-e2e-fixes";
 // GATE 2B-RT-FIX1: key-order-independent deep equality + the session-info save conflict check —
 // see session-info-compare.mjs for the production-bug root cause and full contract.

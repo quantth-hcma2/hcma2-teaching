@@ -31,7 +31,7 @@ function fnBody(startMarker, endMarker) {
 test("1: index.html imports validateRichText/richTextToPlainText from rich-text-contract.mjs, renderRichText from rich-text-renderer.mjs, and RichTextEditor from rich-text-editor.mjs", () => {
   assert.match(html, /import\s*\{\s*validateRichText,\s*richTextToPlainText,\s*IMAGE_MIME_TYPES,\s*MAX_IMAGE_BYTES,\s*imagePathMatchesContext\s*\}\s*from\s*"\.\/rich-text-contract\.mjs";/);
   assert.match(html, /import\s*\{\s*renderRichText\s*\}\s*from\s*"\.\/rich-text-renderer\.mjs\?v=20260923-e2e-fixes";/);
-  assert.match(html, /import\s*\{\s*RichTextEditor\s*\}\s*from\s*"\.\/rich-text-editor\.mjs\?v=group-word-paste";/);
+  assert.match(html, /import\s*\{\s*RichTextEditor\s*\}\s*from\s*"\.\/rich-text-editor\.mjs\?v=group-continuous-page";/);
 });
 
 test("2: no second RichTextEditor-like class or parallel validator is defined in index.html", () => {

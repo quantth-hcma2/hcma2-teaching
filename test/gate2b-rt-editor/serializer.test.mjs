@@ -526,28 +526,28 @@ test("38: pastedTextToParagraphLines on text with no newline at all returns a si
 // 39: contract reuse — the serializer never re-implements token allowlists or limit constants
 // ===================================================================================
 
-test("39: the serializer module imports validateRichTextV1/normalizeRichTextV1/DEFAULT_SIZE from rich-text-contract.mjs rather than redefining them", async () => {
+test("39: the serializer module imports validateRichText/normalizeRichText/DEFAULT_SIZE from rich-text-contract.mjs rather than redefining them", async () => {
   const { readFileSync } = await import("node:fs");
   const path = await import("node:path");
   const { fileURLToPath } = await import("node:url");
   const here = path.dirname(fileURLToPath(import.meta.url));
   const src = readFileSync(path.join(here, "..", "..", "rich-text-editor-serializer.mjs"), "utf8");
-  assert.match(src, /import\s*\{\s*validateRichTextV1,\s*normalizeRichTextV1,\s*DEFAULT_SIZE,\s*MAX_RUN_TEXT_LENGTH\s*\}\s*from\s*"\.\/rich-text-contract\.mjs";/);
+  assert.match(src, /import\s*\{\s*validateRichText,\s*normalizeRichText,\s*DEFAULT_SIZE,\s*MAX_RUN_TEXT_LENGTH[^}]*\}\s*from\s*"\.\/rich-text-contract\.mjs";/);
   assert.doesNotMatch(src, /FONT_TOKENS\s*=/, "must not redefine the font token allowlist");
   assert.doesNotMatch(src, /SIZE_TOKENS\s*=/, "must not redefine the size token allowlist");
   assert.doesNotMatch(src, /COLOR_TOKENS\s*=/, "must not redefine the color token allowlist");
   assert.doesNotMatch(src, /MAX_RUN_TEXT_LENGTH\s*=/, "must not redefine contract limit constants");
 });
 
-test("40: the interactive editor module imports validateRichTextV1/richTextToPlainText from rich-text-contract.mjs and serializeToRichText from the serializer, rather than re-implementing validation or plain-text derivation", async () => {
+test("40: the interactive editor module imports validateRichText/richTextToPlainText from rich-text-contract.mjs and serializeToRichText from the serializer, rather than re-implementing validation or plain-text derivation", async () => {
   const { readFileSync } = await import("node:fs");
   const path = await import("node:path");
   const { fileURLToPath } = await import("node:url");
   const here = path.dirname(fileURLToPath(import.meta.url));
   const src = readFileSync(path.join(here, "..", "..", "rich-text-editor.mjs"), "utf8");
-  assert.match(src, /import\s*\{\s*validateRichTextV1,\s*richTextToPlainText,\s*DEFAULT_SIZE\s*\}\s*from\s*"\.\/rich-text-contract\.mjs";/);
+  assert.match(src, /import\s*\{\s*validateRichText,\s*richTextToPlainText,\s*DEFAULT_SIZE[^}]*\}\s*from\s*"\.\/rich-text-contract\.mjs";/);
   assert.match(src, /serializeToRichText/);
-  assert.doesNotMatch(src, /function\s+validateRichTextV1/, "must not define its own validator");
+  assert.doesNotMatch(src, /function\s+validateRichText\b/, "must not define its own validator");
   assert.doesNotMatch(src, /\.innerHTML\s*=/, "must never assign innerHTML anywhere");
 });
 

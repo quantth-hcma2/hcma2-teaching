@@ -32,7 +32,8 @@
 //
 // NOT wired into index.html or any Firestore field in this gate — standalone, isolated module only.
 
-import { validateRichText, richTextToPlainText, DEFAULT_SIZE, MAX_TABLE_ROWS, MAX_TABLE_COLUMNS, MAX_INDENT_LEVEL } from "./rich-text-contract.mjs";
+import { htmlToRichBlocks } from "./rich-text-paste-html.mjs?v=group-word-paste";
+import { validateRichText, richTextToPlainText, DEFAULT_SIZE, MAX_IMAGES, MAX_TABLE_ROWS, MAX_TABLE_COLUMNS, MAX_INDENT_LEVEL } from "./rich-text-contract.mjs";
 import {
   DATA_BLOCK_ATTR,
   DATA_RUN_ATTR,
@@ -41,6 +42,7 @@ import {
   DATA_LIST_ATTR,
   DATA_INDENT_ATTR,
   createRunSpan,
+  createTextRegionElement,
   richTextToDom,
   legacyPlainTextToDom,
   createEmptyDocumentDom,
@@ -108,6 +110,7 @@ export class RichTextEditor {
     if (!this.mountEl) throw new TypeError("RichTextEditor: options.container is required");
     this.ariaLabel = opts.ariaLabel || "Rich text content";
     this.onLimitExceeded = typeof opts.onLimitExceeded === "function" ? opts.onLimitExceeded : () => {};
+    this.onPasteNotice = typeof opts.onPasteNotice === "function" ? opts.onPasteNotice : () => {};
     this.onChange = typeof opts.onChange === "function" ? opts.onChange : () => {};
     this.onImageUpload = typeof opts.onImageUpload === "function" ? opts.onImageUpload : null;
     this.resolveImageUrl = typeof opts.resolveImageUrl === "function" ? opts.resolveImageUrl : null;
@@ -448,6 +451,7 @@ export class RichTextEditor {
   // ---------------- Trusted export / load API ----------------
 
   getRichText() {
+    if (this._pasteInProgress) return { ok: false, reason: "internal_error" };
     return serializeToRichText(this.editableEl);
   }
 
@@ -1191,7 +1195,7 @@ export class RichTextEditor {
     }
   }
 
-  _insertParagraphBreakAtCaret() {
+  _insertParagraphBreakAtCaret({ silent = false } = {}) {
     const sel = this._getSelection();
     if (!sel || !this._selectionIsInsideEditor(sel) || sel.rangeCount === 0) return;
     let range = sel.getRangeAt(0);
@@ -1242,7 +1246,7 @@ export class RichTextEditor {
     // the new block gets its own fresh marker from _renormalizeListMarkers below.
     let moveStart;
     if (anchorSpan) {
-      moveStart = anchorSpan.nextSibling;
+      moveStart = resolved.offset === 0 && silent ? anchorSpan : anchorSpan.nextSibling;
     } else {
       // Caret was at a position with no run to its left (start of block, or empty block) — the
       // whole block's content (if any, excluding its marker) moves to the new block, leaving the
@@ -1259,7 +1263,7 @@ export class RichTextEditor {
     this._ensureBlockHasContent(newBlock);
 
     currentBlock.parentNode.insertBefore(newBlock, currentBlock.nextSibling);
-    this._renormalizeListMarkers();
+    if (!silent) this._renormalizeListMarkers();
 
     // Place the caret at the very start of the new block.
     const newRange = this.doc.createRange();
@@ -1272,6 +1276,8 @@ export class RichTextEditor {
     newRange.collapse(true);
     sel.removeAllRanges();
     sel.addRange(newRange);
+
+    if (silent) return newBlock;
 
     // Debounced, same bucket as native typing: Enter is a normal part of a typing flow, and a
     // fast "Enter, keep typing" burst should coalesce into one undo step like everything else.
@@ -1442,12 +1448,184 @@ export class RichTextEditor {
     return run;
   }
 
-  // ---------------- Paste (plain-text only) ----------------
+  // ---------------- Paste ----------------
 
   _handlePaste(e) {
     e.preventDefault();
-    const clipboardData = e.clipboardData || (this.win && this.win.clipboardData);
-    const raw = clipboardData ? clipboardData.getData("text/plain") : "";
+    if (this._pasteInProgress) return;
+    const clipboardData = e.clipboardData || this.win?.clipboardData;
+    const raw = clipboardData?.getData("text/plain") || "";
+    const selection = this._getSelection();
+    if (!selection?.rangeCount || !this._selectionIsInsideEditor(selection)) return;
+    const range = selection.getRangeAt(0);
+    const block = this._blockAncestor(range.startContainer);
+    const endBlock = this._blockAncestor(range.endContainer);
+    const html = clipboardData?.getData("text/html");
+    if (html && block && !block.hasAttribute("data-rt-cell") && !endBlock?.hasAttribute("data-rt-cell")) {
+      const parsed = htmlToRichBlocks(this.doc, html, { rtf: clipboardData.getData("text/rtf") });
+      if (parsed?.blocks.length) return this._pasteRichBlocks(parsed, range, block);
+      if (parsed?.notices.length) this.onPasteNotice(parsed.notices);
+    }
+    return this._pastePlainText(raw);
+  }
+
+  async _pasteRichBlocks({ blocks, images, notices }, range, block) {
+    this._flushPendingHistorySnapshot();
+    const snapshot = Array.from(this.editableEl.childNodes, node => node.cloneNode(true));
+    const selector = `[${DATA_BLOCK_ATTR}="paragraph"]`;
+    const blockIndex = Array.from(this.editableEl.querySelectorAll(selector)).indexOf(block);
+    const boundary = this._resolveBoundary(range.startContainer, range.startOffset);
+    const offset = boundary.span
+      ? this._blockCharOffset(block, boundary.span.firstChild, boundary.offset)
+      : 0;
+    if (!range.collapsed) this._deleteSelectionContents(range);
+
+    const restore = () => {
+      this.editableEl.replaceChildren(...snapshot);
+      this._hydrateImages();
+      this._placePasteCaret(this.editableEl.querySelectorAll(selector)[blockIndex], offset);
+    };
+
+    const uploads = new Map();
+    let skipped = 0;
+    if (images.length) {
+      const occupied = this.editableEl.querySelectorAll(`[${DATA_BLOCK_ATTR}="image"]`).length;
+      const regions = Array.from(this.editableEl.querySelectorAll(`[${DATA_TEXT_REGION_ATTR}], [data-rt-cell]`),
+        region => [region, region.getAttribute("contenteditable")]);
+      const status = this.doc.createElement("div");
+      status.setAttribute("role", "status");
+      status.textContent = "Đang dán…";
+      this.rootEl.appendChild(status);
+      this._pasteInProgress = true;
+      const toolbarWasInert = this.toolbarEl.inert;
+      const editableWasInert = this.editableEl.inert;
+      this.toolbarEl.inert = true;
+      this.editableEl.inert = true;
+      for (const [region] of regions) region.setAttribute("contenteditable", "false");
+      try {
+        for (const { index, bytes, mimeType } of images) {
+          if (this._destroyed) return;
+          if (!this.onImageUpload || occupied + uploads.size >= MAX_IMAGES) { skipped++; continue; }
+          try {
+            const extension = mimeType === "image/jpeg" ? "jpg" : mimeType.slice(6);
+            const file = new this.doc.defaultView.File([bytes], `pasted-${index + 1}.${extension}`, { type: mimeType });
+            const uploaded = await this.onImageUpload(file);
+            if (uploaded?.type === "image" && validateRichText({ version: 2, blocks: [uploaded] })) {
+              uploads.set(index, uploaded);
+            } else skipped++;
+          } catch { skipped++; }
+        }
+      } finally {
+        this._pasteInProgress = false;
+        this.toolbarEl.inert = toolbarWasInert;
+        this.editableEl.inert = editableWasInert;
+        for (const [region, value] of regions) {
+          if (value === null) region.removeAttribute("contenteditable");
+          else region.setAttribute("contenteditable", value);
+        }
+        status.remove();
+      }
+    }
+
+    if (this._destroyed || !this.editableEl.contains(block)) return;
+    if (skipped) notices.push(`Có ${skipped} ảnh không dán được, vui lòng chèn bằng nút Chèn ảnh`);
+    const ready = blocks.flatMap(item => item.type === "__image" ? uploads.get(item.index) || [] : item);
+    if (!ready.length) {
+      restore();
+      if (notices.length) this.onPasteNotice(notices);
+      return;
+    }
+
+    this._placePasteCaret(block, offset);
+    const first = ready[0];
+    const inline = ready.length === 1 && first.type === "paragraph" && !first.list &&
+      (!first.align || first.align === "left") && !first.indent && !first.spacing && !first.lineSpacing;
+    let caretBlock;
+    let caretOffset = 0;
+    if (inline) {
+      const located = this._locateBlockOffset(block, offset);
+      let before = null;
+      if (located) {
+        const { span, offset: inRun } = located;
+        if (inRun === 0) before = span;
+        else if (inRun === span.textContent.length) before = span.nextSibling;
+        else [, before] = splitRunAtOffset(this.doc, span, inRun);
+      }
+      for (let child = block.firstChild; child && child !== before; child = child.nextSibling) {
+        if (isRunSpan(child)) caretOffset += child.textContent.length;
+      }
+      for (const run of first.runs) {
+        block.insertBefore(createRunSpan(this.doc, run), before);
+        caretOffset += run.text.length;
+      }
+      caretBlock = block;
+    } else {
+      const right = this._insertParagraphBreakAtCaret({ silent: true });
+      const leftRegion = block.parentNode;
+      const rightRegion = createTextRegionElement(this.doc);
+      for (let next = right; next;) {
+        const sibling = next.nextSibling;
+        rightRegion.appendChild(next);
+        next = sibling;
+      }
+      const fragment = richTextToDom(this.doc, { version: 2, blocks: ready });
+      const last = fragment.lastElementChild;
+      if (last.hasAttribute(DATA_TEXT_REGION_ATTR)) {
+        caretBlock = last.lastElementChild;
+        caretOffset = Array.from(caretBlock.childNodes).filter(isRunSpan)
+          .reduce((sum, run) => sum + run.textContent.length, 0);
+        if (!right.querySelector(`[${DATA_RUN_ATTR}]`)) right.remove();
+      } else {
+        caretBlock = right;
+        if (!right.querySelector(`[${DATA_RUN_ATTR}]`) && right.nextElementSibling) {
+          caretBlock = right.nextElementSibling;
+          right.remove();
+        }
+      }
+      if (!block.querySelector(`[${DATA_RUN_ATTR}]`)) block.remove();
+      leftRegion.after(fragment, rightRegion);
+      if (!leftRegion.firstChild) leftRegion.remove();
+      if (!rightRegion.firstChild) rightRegion.remove();
+      this._mergeAdjacentRegions();
+      this._ensureParagraph();
+    }
+
+    this._normalizeAllBlocks();
+    const dryRun = serializeToRichText(this.editableEl);
+    if (!dryRun.ok) {
+      restore();
+      this.onLimitExceeded({ operation: "paste", reason: dryRun.reason });
+      return;
+    }
+    this._hydrateImages();
+    this._placePasteCaret(caretBlock, caretOffset);
+    this._commitHistorySnapshot();
+    this._handleSelectionChange();
+    this.onChange();
+    if (notices.length) this.onPasteNotice(notices);
+  }
+
+  _placePasteCaret(block, offset) {
+    const selection = this._getSelection();
+    const range = this.doc.createRange();
+    const located = this._locateBlockOffset(block, offset);
+    range.setStart(located?.span.firstChild || block, located?.offset || 0);
+    range.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+
+  _mergeAdjacentRegions() {
+    for (let region = this.editableEl.firstElementChild; region;) {
+      const next = region.nextElementSibling;
+      if (region.hasAttribute(DATA_TEXT_REGION_ATTR) && next?.hasAttribute(DATA_TEXT_REGION_ATTR)) {
+        region.append(...next.childNodes);
+        next.remove();
+      } else region = next;
+    }
+  }
+
+  _pastePlainText(raw) {
     if (!raw) return;
 
     // Commits any pending typing burst from BEFORE this paste as its own separate undo step, so

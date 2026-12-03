@@ -28,15 +28,15 @@ function fnBody(startMarker, endMarker) {
 // Imports: reuses the approved modules, never a parallel implementation
 // ===================================================================================
 
-test("1: index.html imports validateRichTextV1/richTextToPlainText from rich-text-contract.mjs, renderRichText from rich-text-renderer.mjs, and RichTextEditor from rich-text-editor.mjs", () => {
-  assert.match(html, /import\s*\{\s*validateRichTextV1,\s*richTextToPlainText\s*\}\s*from\s*"\.\/rich-text-contract\.mjs";/);
-  assert.match(html, /import\s*\{\s*renderRichText\s*\}\s*from\s*"\.\/rich-text-renderer\.mjs";/);
-  assert.match(html, /import\s*\{\s*RichTextEditor\s*\}\s*from\s*"\.\/rich-text-editor\.mjs";/);
+test("1: index.html imports validateRichText/richTextToPlainText from rich-text-contract.mjs, renderRichText from rich-text-renderer.mjs, and RichTextEditor from rich-text-editor.mjs", () => {
+  assert.match(html, /import\s*\{\s*validateRichText,\s*richTextToPlainText,\s*IMAGE_MIME_TYPES,\s*MAX_IMAGE_BYTES,\s*imagePathMatchesContext\s*\}\s*from\s*"\.\/rich-text-contract\.mjs";/);
+  assert.match(html, /import\s*\{\s*renderRichText\s*\}\s*from\s*"\.\/rich-text-renderer\.mjs\?v=20260923-e2e-fixes";/);
+  assert.match(html, /import\s*\{\s*RichTextEditor\s*\}\s*from\s*"\.\/rich-text-editor\.mjs\?v=group-word-paste";/);
 });
 
 test("2: no second RichTextEditor-like class or parallel validator is defined in index.html", () => {
   assert.doesNotMatch(html, /class\s+RichTextEditor/);
-  assert.doesNotMatch(html, /function\s+validateRichTextV1/);
+  assert.doesNotMatch(html, /function\s+validateRichText/);
   assert.doesNotMatch(html, /function\s+renderRichText/);
 });
 
@@ -45,13 +45,13 @@ test("2: no second RichTextEditor-like class or parallel validator is defined in
 // never innerHTML/textContent with stored rich content directly
 // ===================================================================================
 
-test("3: exactly 7 renderRichText call sites exist — lecturer common (initial+live), lecturer topics (list/panel/popup), student common (initial+live), student topic", () => {
+test("3: exactly 6 renderRichText call sites exist — lecturer common, topics and panels, student common (initial+live) and topic", () => {
   const matches = html.match(/renderRichText\(/g) || [];
-  assert.equal(matches.length, 7, `expected 7 renderRichText(...) call sites, found ${matches.length}`);
+  assert.equal(matches.length, 6, `expected 6 renderRichText(...) call sites, found ${matches.length}`);
 });
 
 test("4: lecturer common-instructions card is rendered via renderRichText on both initial paint and live update, never via innerHTML/textContent with instructions data directly", () => {
-  assert.match(html, /function renderCommonInstructions\(\)\{\s*renderRichText\(\$\("#gLiveInstructions"\), current\.instructionsRich, current\.instructions\|\|""\);\s*classroom\.update\(current\);\s*\}/);
+  assert.match(html, /function renderCommonInstructions\(\)\{\s*const imageContext=\{[^\n]+\};\s*renderRichText\(\$\("#gLiveInstructions"\), current\.instructionsRich, current\.instructions\|\|"", undefined, \{imageContext,resolveImageUrl:[^\n]+\}\);\s*classroom\.update\(current\);\s*\}/);
   assert.match(html, /renderCommonInstructions\(\);renderTopics\(\);renderPanels\(\);updateTimer\(\);/);
   assert.match(html, /\$\("#gLiveTitle"\)\.textContent=current\.title\|\|"";renderCommonInstructions\(\);/);
   assert.doesNotMatch(html, /\$\("#gLiveInstructions"\)\.textContent=/, "must never set gLiveInstructions via textContent directly — must go through renderRichText");
@@ -59,7 +59,7 @@ test("4: lecturer common-instructions card is rendered via renderRichText on bot
 });
 
 test("5: student common-instructions is rendered via renderRichText on both initial paint and live update", () => {
-  const occurrences = (html.match(/renderRichText\(\$\("#gsLiveInstructions"\), a\.instructionsRich, a\.instructions\|\|""\);/g) || []).length;
+  const occurrences = (html.match(/renderRichText\(\$\("#gsLiveInstructions"\), a\.instructionsRich, a\.instructions\|\|"", undefined, \{imageContext,resolveImageUrl:[^\n]+\}\);/g) || []).length;
   assert.equal(occurrences, 2, "expected exactly 2 renderRichText calls for #gsLiveInstructions (initial + live)");
   assert.doesNotMatch(html, /\$\("#gsLiveInstructions"\)\.textContent=/, "must never set gsLiveInstructions via textContent directly");
 });
@@ -67,13 +67,15 @@ test("5: student common-instructions is rendered via renderRichText on both init
 test("6: student topic display (updateTopicDisplay) renders the topic body via renderRichText, with the '📌 Chủ đề nhóm N:' prefix kept as a separate plain-text label", () => {
   const body = fnBody("function updateTopicDisplay(){", "\n    function renderMyNotes");
   assert.match(body, /\$\("#gsTopicLabel"\)\.textContent=`📌 Chủ đề nhóm \$\{membershipGroup\}: `;/);
-  assert.match(body, /renderRichText\(\$\("#gsTopicContent"\), currentTopic\?\.topicRich, t\);/);
+  assert.match(body, /renderRichText\(\$\("#gsTopicContent"\), currentTopic\?\.topicRich, t, undefined, \{imageContext,resolveImageUrl:[^\n]+\}\);/);
 });
 
 test("7: lecturer's per-group topic list (renderTopics) and live panels (renderPanels) render topic content via renderRichText, not by interpolating topic text into an innerHTML template string", () => {
   const topicsBody = fnBody("function renderTopics(){", "\n  }");
   assert.match(topicsBody, /data-topic-mount="\$\{i\}"/);
-  assert.match(topicsBody, /renderRichText\(\$\(`\[data-topic-mount="\$\{i\}"\]`\), topics\[String\(i\)\]\?\.topicRich, topics\[String\(i\)\]\.topic\);/);
+  assert.match(topicsBody, /renderRichText\(\$\(`\[data-topic-mount="\$\{i\}"\]`\), topics\[String\(i\)\]\?\.topicRich, topics\[String\(i\)\]\.topic\|\|"", undefined, \{imageContext,resolveImageUrl:[^\n]+\}\);/);
+  const panelsBody = fnBody("function renderPanels(){", "\n  }");
+  assert.match(panelsBody, /renderRichText\(\$\(`\[data-panel-topic-mount="\$\{i\}"\]`\), topics\[String\(i\)\]\?\.topicRich,/);
   assert.doesNotMatch(topicsBody, /\$\{esc\(topics\[String\(i\)\]\?\.topic/, "must not interpolate raw topic text into the innerHTML template");
 });
 
@@ -81,11 +83,11 @@ test("7: lecturer's per-group topic list (renderTopics) and live panels (renderP
 // Editor integration: RichTextEditor mounted for instructions/topic, legacy-vs-rich load policy
 // ===================================================================================
 
-test("8: openSessionInfoEditor mounts a RichTextEditor for every Rich-capable field (RICH_ROW_KEY), loading instructionsRich/topicRich only when present AND validateRichTextV1 passes, else the legacy plain string", () => {
+test("8: openSessionInfoEditor mounts a RichTextEditor for every Rich-capable field (RICH_ROW_KEY), loading instructionsRich/topicRich only when present AND validateRichText passes, else the legacy plain string", () => {
   assert.match(html, /const RICH_ROW_KEY=\{instructions:"instructionsRich",topic:"topicRich"\};/);
   const body = fnBody("async function openSessionInfoEditor(kind,id,onSaved){", "\nasync function ");
-  assert.match(body, /new RichTextEditor\(\{container:mount, ariaLabel:esc\(labels\[key\]\)\}\)/);
-  assert.match(body, /if\(stored!==undefined && stored!==null && validateRichTextV1\(stored\)\) editor\.setRichText\(stored\);/);
+  assert.match(body, /new RichTextEditor\(\{container:mount, ariaLabel:esc\(labels\[key\]\), onImageUpload:[^\n]+onPasteNotice:[^\n]+resolveImageUrl:[^\n]+\}\)/);
+  assert.match(body, /if\(stored!==undefined && stored!==null && validateRichText\(stored,imageContext\)\) editor\.setRichText\(stored\);/);
   assert.match(body, /else editor\.setPlainText\(row\.original\?\.\[key\] \?\? ""\);/);
 });
 

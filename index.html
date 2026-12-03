@@ -615,7 +615,7 @@ import { MAX_BLOCKS as RT_MAX_BLOCKS, MAX_RUNS_PER_BLOCK as RT_MAX_RUNS_PER_BLOC
 import { renderRichText } from "./rich-text-renderer.mjs?v=20260923-e2e-fixes";
 import { timerSeconds, writeTimer } from "./group-classroom-timer.mjs";
 import { mountClassroomPresentation } from "./group-classroom-presentation.mjs";
-import { RichTextEditor } from "./rich-text-editor.mjs?v=20260923-e2e-fixes";
+import { RichTextEditor } from "./rich-text-editor.mjs?v=group-word-paste";
 import { resolveCandidateEnvironment, candidateGroupJoinUrl } from "./app-environment.mjs?v=20260923-e2e-fixes";
 // GATE 2B-RT-FIX1: key-order-independent deep equality + the session-info save conflict check —
 // see session-info-compare.mjs for the production-bug root cause and full contract.
@@ -1124,7 +1124,7 @@ async function openSessionInfoEditor(kind,id,onSaved){
         const mount=host.querySelector(`#si-${i}-${key}-rt`);
         const uploadScope=key==="instructions"?{scope:"common"}:{scope:"group",group:Number(row.group)};
         const imageContext={ownerId:model.rows[0].original.ownerId,activityId:id,scope:uploadScope.scope,...(uploadScope.scope==="group"?{groupId:uploadScope.group}:{}) ,allowLegacy:true};
-        const editor=new RichTextEditor({container:mount, ariaLabel:esc(labels[key]), onImageUpload:file=>uploadRichImage(file,id,uploadScope),onLimitExceeded:()=>{const el=host.querySelector("#siError");if(el)el.textContent=groupPasteLimitMessage(groupFieldLabel(key,row.group));},resolveImageUrl:path=>richImageUrl(path,false,imageContext)});
+        const editor=new RichTextEditor({container:mount, ariaLabel:esc(labels[key]), onImageUpload:file=>uploadRichImage(file,id,uploadScope),onLimitExceeded:()=>{const el=host.querySelector("#siError");if(el)el.textContent=groupPasteLimitMessage(groupFieldLabel(key,row.group));},onPasteNotice:messages=>{const el=host.querySelector("#siError");if(el)el.textContent=messages.join(" ");},resolveImageUrl:path=>richImageUrl(path,false,imageContext)});
         const stored=row.original?.[richKey];
         if(stored!==undefined && stored!==null && validateRichText(stored,imageContext)) editor.setRichText(stored);
         else editor.setPlainText(row.original?.[key] ?? "");
@@ -2301,7 +2301,7 @@ async function openGroupCreateForm(c,preset=null){
     <div class="flex-between mt-14"><button class="btn btn-ghost" id="gCancel">HỦY</button><button class="btn" id="gCreate">${source?"TẠO BẢN NHÂN":"TẠO HOẠT ĐỘNG"}</button></div>`, true);
   const commonImageContext={ownerId:STATE.user.uid,activityId:aRef.id,scope:"common",allowLegacy:true};
   const commonSourceImageContext={ownerId:STATE.user.uid,activityId:sourceActivityId||aRef.id,scope:"common",allowLegacy:true};
-  const commonEditor=new RichTextEditor({container:host.querySelector("#gInstructionsEditor"),ariaLabel:"Nhiệm vụ chung",onImageUpload:commonUploader,onLimitExceeded:()=>groupShowCreateNotice(groupPasteLimitMessage("Nhiệm vụ chung")),resolveImageUrl:path=>richImageUrl(path,false,source?commonSourceImageContext:commonImageContext)});
+  const commonEditor=new RichTextEditor({container:host.querySelector("#gInstructionsEditor"),ariaLabel:"Nhiệm vụ chung",onImageUpload:commonUploader,onLimitExceeded:()=>groupShowCreateNotice(groupPasteLimitMessage("Nhiệm vụ chung")),onPasteNotice:messages=>groupShowCreateNotice(messages.join(" ")),resolveImageUrl:path=>richImageUrl(path,false,source?commonSourceImageContext:commonImageContext)});
   if(source){
     host.querySelector("#gClass").value=classes.some(x=>x.id===source.classId)?source.classId:"";
     if(validateRichText(source.instructionsRich,commonSourceImageContext)) commonEditor.setRichText(source.instructionsRich);
@@ -2318,7 +2318,7 @@ async function openGroupCreateForm(c,preset=null){
     topicEditors.forEach(x=>x.destroy()); topicEditors=[];
     const wrap=host.querySelector("#gTopicEditors"); while(wrap.firstChild)wrap.removeChild(wrap.firstChild);
     const count=Math.max(2,Math.min(12,Number(host.querySelector("#gCount").value)||6));
-    for(let i=1;i<=count;i++){const field=document.createElement("div");field.className="field";const label=document.createElement("label");label.textContent=`Nhóm ${i}`;const mount=document.createElement("div");mount.className="rt-editor-host";field.append(label,mount);wrap.appendChild(field);const uploader=async file=>{const block=await uploadRichImage(file,aRef.id,{scope:"group",group:i});uploadedPaths.add(block.storagePath);return block;};const imageContext={ownerId:STATE.user.uid,activityId:aRef.id,scope:"group",groupId:i,allowLegacy:true};const sourceImageContext={ownerId:STATE.user.uid,activityId:sourceActivityId||aRef.id,scope:"group",groupId:i,allowLegacy:true};const editor=new RichTextEditor({container:mount,ariaLabel:`Nhiệm vụ nhóm ${i}`,onImageUpload:uploader,onLimitExceeded:()=>groupShowCreateNotice(groupPasteLimitMessage(`Nhiệm vụ nhóm ${i}`)),resolveImageUrl:path=>richImageUrl(path,false,source?sourceImageContext:imageContext)});if(validateRichText(topicDrafts[i-1],source?sourceImageContext:imageContext))editor.setRichText(topicDrafts[i-1]);topicEditors.push(editor);}
+    for(let i=1;i<=count;i++){const field=document.createElement("div");field.className="field";const label=document.createElement("label");label.textContent=`Nhóm ${i}`;const mount=document.createElement("div");mount.className="rt-editor-host";field.append(label,mount);wrap.appendChild(field);const uploader=async file=>{const block=await uploadRichImage(file,aRef.id,{scope:"group",group:i});uploadedPaths.add(block.storagePath);return block;};const imageContext={ownerId:STATE.user.uid,activityId:aRef.id,scope:"group",groupId:i,allowLegacy:true};const sourceImageContext={ownerId:STATE.user.uid,activityId:sourceActivityId||aRef.id,scope:"group",groupId:i,allowLegacy:true};const editor=new RichTextEditor({container:mount,ariaLabel:`Nhiệm vụ nhóm ${i}`,onImageUpload:uploader,onLimitExceeded:()=>groupShowCreateNotice(groupPasteLimitMessage(`Nhiệm vụ nhóm ${i}`)),onPasteNotice:messages=>groupShowCreateNotice(messages.join(" ")),resolveImageUrl:path=>richImageUrl(path,false,source?sourceImageContext:imageContext)});if(validateRichText(topicDrafts[i-1],source?sourceImageContext:imageContext))editor.setRichText(topicDrafts[i-1]);topicEditors.push(editor);}
   }
   renderCreateTopicEditors(); host.querySelector("#gCount").addEventListener("change",renderCreateTopicEditors);
   modalCloseCleanup=()=>{commonEditor.destroy();topicEditors.forEach(x=>x.destroy());if(!committed)void groupCleanupUnsavedCreateImages(uploadedPaths,aRef);};

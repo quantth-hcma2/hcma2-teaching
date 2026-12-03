@@ -43,9 +43,11 @@
     "test:gate4c-b": "node --test test/gate4c-b/compact-mode.test.mjs",
     "test:gate4c-c": "node --test test/gate4c-c/view-state.test.mjs",
     "test:gate4c-c2": "node --test test/gate4c-c2/filter-contract.test.mjs",
-    "test:gate4c-d2": "node --test test/gate4c-d2/expanded-mode.test.mjs"
+    "test:gate4c-d2": "node --test test/gate4c-d2/expanded-mode.test.mjs",
+    "test:group-word-paste": "node --test test/group-word-paste/*.test.mjs"
   },
   "devDependencies": {
-    "@firebase/rules-unit-testing": "^3.0.4"
+    "@firebase/rules-unit-testing": "^3.0.4",
+    "jsdom": "26.1.0"
   }
 }

@@ -23,6 +23,15 @@ const BASE = "50dc011ccc1eba42dfb343071345a62f34e1c124";                        
 // already brought Main's Mini Game updates, so Issue #2 is scoped from the merge.
 const P0_REVIEWED = "5e9f798752e6833a85d6cddbb126a16e7e8b02ec";
 const WORD_PASTE_BASE = "391bca814553bb58cac20d029759b2ff4c301f10";
+const CONTINUOUS_EDITOR_BASE = "4157a7d40a20a3b876c556430e04be45e720b02d";
+const CONTINUOUS_MODIFIED = new Set([
+  "index.html", "rich-text-editor.mjs", "rich-text-editor-serializer.mjs",
+  "test/gate2b-rt-integration/source-guard.test.mjs", "test/group-editor-p0/source-guard.test.mjs",
+  "test/group-word-paste/paste.test.mjs"
+]);
+const CONTINUOUS_ADDED = new Set([
+  "test/group-editor-continuous/editor.test.mjs", "test/group-editor-continuous/editor.browser.mjs"
+]);
 const WORD_PASTE_MODIFIED = new Set([
   "index.html", "package.json", "package-lock.json", "rich-text-editor.mjs",
   "test/gate2b-rt-contract/renderer.test.mjs", "test/gate2b-rt-editor/serializer.test.mjs",
@@ -75,12 +84,29 @@ test("SCOPE: original P0 slice touches only its product files, aligned tests and
 });
 
 test("SCOPE: Issue #2 changes only the editor, its mount points, and the approved test files and dependencies", () => {
-  const untracked = git("ls-files", "--others", "--exclude-standard").trim().split("\n")
-    .filter(Boolean).map(p => ["A", p]);
-  for (const [status, p] of [...changes(WORD_PASTE_BASE), ...untracked]) {
+  for (const [status, p] of changes(WORD_PASTE_BASE, CONTINUOUS_EDITOR_BASE)) {
     const allowed = status === "A" ? WORD_PASTE_ADDED.has(p) : status === "M" && WORD_PASTE_MODIFIED.has(p);
     assert.ok(allowed, `change outside Issue #2 scope: ${status} ${p}`);
   }
+});
+
+test("SCOPE: Issue #5 changes only editor modules, editor CSS, and the approved tests", () => {
+  const untracked = git("ls-files", "--others", "--exclude-standard").trim().split("\n")
+    .filter(Boolean).map(p => ["A", p]);
+  for (const [status, p] of [...changes(CONTINUOUS_EDITOR_BASE), ...untracked]) {
+    const allowed = status === "A" ? CONTINUOUS_ADDED.has(p) : status === "M" && CONTINUOUS_MODIFIED.has(p);
+    assert.ok(allowed, `change outside Issue #5 scope: ${status} ${p}`);
+  }
+  const file = "index.html";
+  const base = gitBuf(CONTINUOUS_EDITOR_BASE, file).toString("utf8");
+  const current = text(file);
+  const editorCss = /\.rt-editor-host \[data-rt-editable\]\{[\s\S]*?(?=\.rt-image\{)/;
+  const currentCss = editorCss.exec(current)?.[0];
+  const baseCss = editorCss.exec(base)?.[0];
+  assert.ok(currentCss && baseCss);
+  assert.ok(current.includes('from "./rich-text-editor.mjs?v=group-continuous-page";'));
+  assert.equal(current.replace(currentCss, baseCss)
+    .replace("?v=group-continuous-page", "?v=group-word-paste"), base);
 });
 
 test("EDITS: reversing the P0 pairs restores the exact replay-base bytes of the three product files; applying them to the replay base reproduces the tree", () => {
@@ -114,7 +140,8 @@ test("RULES: only the two RichText block caps change (V1 20 -> 160, V2 40 -> 160
 });
 
 test("INDEX: shared helpers untouched (mapError, toast, openModal/closeModal, saveSessionInfo, Library V2 wiring); no dynamic import added; only the editor cache token and the three paste notice hooks change", () => {
-  const base = gitBuf(WORD_PASTE_BASE, "index.html").toString("utf8"), now = text("index.html");
+  const base = gitBuf(WORD_PASTE_BASE, "index.html").toString("utf8");
+  const now = gitBuf(CONTINUOUS_EDITOR_BASE, "index.html").toString("utf8");
   const slice = (src, a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
   for (const [a, b] of [["function mapError(", "/* ---------------- Trạng thái toàn cục"], ["function toast(", "function debounce("], ["let modalCloseCleanup=null;", "// Gate 1A: field-level conflict checks"], ["async function saveSessionInfo(", "// GATE 2B-RT-INTEGRATION: which SESSION_INFO_FIELDS"], ["function adminOrganizations(c){", "// P2-S4: ordinary membership management"]]) {
     assert.ok(now.includes(a), a); assert.equal(slice(now, a, b), slice(base, a, b), "unchanged: " + a);
@@ -143,11 +170,11 @@ test("IMAGES: no Thảo luận nhóm save path deletes Storage objects; cleanup 
   assert.ok(!/rollbackNewGroupAssets|deleteObject/.test(edit), "the edit form never deletes images");
 });
 
-test("UNTOUCHED: product modules outside Issue #2, vendor assets and Rules match the target branch bytes", () => {
-  const files = git("ls-tree", "-r", "--name-only", WORD_PASTE_BASE).split("\n")
-    .filter(p => p && !p.startsWith("test/") && !WORD_PASTE_MODIFIED.has(p));
+test("UNTOUCHED: product files outside Issue #5 match its target branch bytes", () => {
+  const files = git("ls-tree", "-r", "--name-only", CONTINUOUS_EDITOR_BASE).split("\n")
+    .filter(p => p && !p.startsWith("test/") && !CONTINUOUS_MODIFIED.has(p));
   assert.ok(files.length > 50);
-  for (const p of files) assert.equal(sha(readFileSync(root + p)), sha(gitBuf(WORD_PASTE_BASE, p)), p + " unchanged");
+  for (const p of files) assert.equal(sha(readFileSync(root + p)), sha(gitBuf(CONTINUOUS_EDITOR_BASE, p)), p + " unchanged");
 });
 
 test("P0.1 EDITOR: rich-text-editor.mjs differs from c6c66ed by EXACTLY the four pinned P0.1 pairs (reversal restores the bytes; applying them to c6c66ed reproduces the tree); serializer / renderer / contract logic untouched", () => {
@@ -159,7 +186,7 @@ test("P0.1 EDITOR: rich-text-editor.mjs differs from c6c66ed by EXACTLY the four
   const removed = git("diff", "-U0", "--no-color", BASE, P0_REVIEWED, "--", "rich-text-editor.mjs").split("\n").filter((l) => l.startsWith("-") && !l.startsWith("---"));
   assert.equal(removed.length, 1, "only the single full-pass call line is rewritten");
   assert.ok(text("rich-text-editor.mjs").includes("else this._normalizeAllBlocks();"), "the full pass remains the fallback");
-  for (const f of ["rich-text-editor-serializer.mjs", "rich-text-renderer.mjs"]) assert.equal(sha(readFileSync(root + f)), sha(gitBuf(BASE, f)), f + " unchanged");
+  for (const f of ["rich-text-editor-serializer.mjs", "rich-text-renderer.mjs"]) assert.equal(sha(gitBuf(CONTINUOUS_EDITOR_BASE, f)), sha(gitBuf(BASE, f)), f + " unchanged before Issue #5");
 });
 
 test("P0-RSAFE ARTIFACT: test/group-editor-p0/rsafe.firestore.rules is exactly the deployed ruleset (02ca5a30 = P0 reversed) + the three pinned R-SAFE edits; it is NOT the deploy candidate", () => {

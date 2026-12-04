@@ -5,14 +5,15 @@ import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 
 const root = new URL("../../", import.meta.url);
-const text = (p) => readFileSync(new URL(p, root), "utf8");
-const sha = (p) => createHash("sha256").update(readFileSync(new URL(p, root))).digest("hex");
+const text = (p) => p0ReversedText(p, readFileSync(new URL(p, root), "utf8"));
+const sha = (p) => createHash("sha256").update(p0ReversedBytes(p, readFileSync(new URL(p, root)))).digest("hex");
 const shaOf = (s) => createHash("sha256").update(s, "utf8").digest("hex");
 const NL = String.fromCharCode(10), CRLF = String.fromCharCode(13, 10);
 import { reverseO2Edits, IMPORT_ADDED, BLOCK_ADDED, APPROVE_O2 } from "./o2-edits.mjs";
 import { reverseO1Edits } from "../o1-search/o1-edits.mjs";
 import { reverseS3IndexEdits, reverseS3AdminViewEdits } from "../library-v2-p3-s3/s3-edits.mjs";
 import { reverseMiniGameIndexEdits } from "../minigame-r1/minigame-edits.mjs";   // MINI GAME R1 aligned: the menu pins below compare the menus without the Mini Game entry   // P3-S3 aligned: older byte-pins keep their meaning by reversing the P3-S3 edits first
+import { p0ReversedText, p0ReversedBytes } from "../group-editor-p0/p0-edits.mjs";   // GROUP P0 aligned: reverse the P0 edits before this historical pin (P0 rebased onto 50dc011: P0 on top of Mini Game)
 const html = text("index.html");
 const mod = text("teacher-organization-enrollment.mjs");
 const code = (src) => src.split(NL).filter((l) => !l.trim().startsWith("//")).join(NL);

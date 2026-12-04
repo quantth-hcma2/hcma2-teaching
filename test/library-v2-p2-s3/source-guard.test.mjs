@@ -7,10 +7,11 @@ import { reverseP4S4IndexEdits } from "../library-v2-p4-s4/p4s4-edits.mjs";   //
 import { reverseO2Edits } from "../onboarding-o2/o2-edits.mjs";
 import { reverseO1Edits } from "../o1-search/o1-edits.mjs";
 import { reverseS3IndexEdits, reverseS3AdminViewEdits } from "../library-v2-p3-s3/s3-edits.mjs";   // P3-S3 aligned: older byte-pins keep their meaning by reversing the P3-S3 edits first
+import { p0ReversedText, p0ReversedBytes } from "../group-editor-p0/p0-edits.mjs";   // GROUP P0 aligned: reverse the P0 edits before this historical pin
 
 const root = new URL("../../", import.meta.url);
-const text = (p) => (p === "index.html" ? reverseP4S4IndexEdits(readFileSync(new URL(p, root), "utf8")) : readFileSync(new URL(p, root), "utf8"));
-const sha = (p) => createHash("sha256").update(p === "index.html" ? Buffer.from(reverseP4S4IndexEdits(readFileSync(new URL(p, root), "utf8")), "utf8") : readFileSync(new URL(p, root))).digest("hex");
+const text = (p) => (p === "index.html" ? reverseP4S4IndexEdits(readFileSync(new URL(p, root), "utf8")) : p0ReversedText(p, readFileSync(new URL(p, root), "utf8")));
+const sha = (p) => createHash("sha256").update(p === "index.html" ? Buffer.from(reverseP4S4IndexEdits(readFileSync(new URL(p, root), "utf8")), "utf8") : p0ReversedBytes(p, readFileSync(new URL(p, root)))).digest("hex");
 const NL = String.fromCharCode(10), CRLF = String.fromCharCode(13, 10);
 const html = text("index.html");
 const view = text("organization-admin-view.mjs");

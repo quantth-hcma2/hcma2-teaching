@@ -8,6 +8,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { INDEX_EDITS_P4S5, reverseP4S5IndexEdits } from "./p4s5-edits.mjs";
+import { p0ReversedBytes, reverseP0IndexEdits, P0_ALIGNED_TESTS } from "../group-editor-p0/p0-edits.mjs";   // GROUP P0 aligned: later slice; its own guard pins every P0 change exactly
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const BASE = "c6c66edda294d30fca9db6fb19ea8afecbef782b";                      // production web release of P4-S4 = the approved baseline of this slice
@@ -24,6 +25,16 @@ const MODIFIED_OK = new Set([
   "test/library-v2-p4-s4/source-guard.test.mjs", "test/library-v2-p4-s4/p4s4-edits.mjs", "test/library-v2-p4-s4/harness.html", "test/library-v2-p4-s4/ui.e2e.mjs", "test/library-v2-p4-s3/source-guard.test.mjs", "test/library-v2-p2-s2/source-guard.test.mjs",   // earlier guards aligned
   "test/onboarding-o2/source-guard.test.mjs"   // MINI GAME R1 aligned: O2 menu pins compare the menus without the Mini Game entry
 ]);
+// GROUP P0 aligned: + exactly the P0 product files, the P0 tests and the P0-aligned tests (each pinned byte-exactly by test/group-editor-p0/source-guard.test.mjs)
+const R_P0_SHA = "04CD492713E36319A1A101122F14A5D5287AAD5E8CB40012F1CF88EC9B24B58C";   // GROUP P0 Rules candidate (R-P0) = the live ruleset + the two block caps 160
+ADDED_OK.push(/^test\/group-editor-p0\/[A-Za-z0-9._-]+$/);
+for (const f of ["firestore.rules.production-candidate", "rich-text-contract.mjs", "rich-text-editor.mjs", ...P0_ALIGNED_TESTS]) MODIFIED_OK.add(f);
+
+// TIMER-AUDIO-10S (Owner real-Edge QA PASS 2026-10-29): exactly one product file and one test are allowed, both byte-pinned by the test below
+ADDED_OK.push(/^test\/classroom-presentation\/audio-latency\.test\.mjs$/); MODIFIED_OK.add("group-classroom-timer.mjs");
+test("TIMER-AUDIO-10S PIN: the timer module and its latency test are exactly the Owner-approved bytes", () => {
+  for (const [f, h] of [["group-classroom-timer.mjs", "8D069128B7F9D2BBD89116FDAC22AF8AE5F58C1D8438F74B50DF5F5B18905682"], ["test/classroom-presentation/audio-latency.test.mjs", "84B7ADEDB97EB9D22C9F982BDA56A7C5CDC5CD72E78493BE2B0F1D394781D90E"]]) assert.equal(createHash("sha256").update(readFileSync(root + f)).digest("hex").toUpperCase(), h, f + " is the approved TIMER-AUDIO-10S byte state");
+});
 
 test("SCOPE: relative to the production web release c6c66ed the tree only ADDS the audit module and this slice's tests/launcher, and modifies ONLY the approved files (no deletion or rename)", () => {
   const changed = git("diff", "--name-status", BASE).split("\n").filter(Boolean).map((line) => line.split("\t"));
@@ -38,22 +49,23 @@ test("SCOPE: relative to the production web release c6c66ed the tree only ADDS t
   assert.ok(all.some(([, p]) => p === "import-audit.mjs"));
 });
 test("PINS: Firestore Rules (live ruleset 02ca5a30), indexes, package manifest, the legacy firestore.rules, Storage, the V1 export library, the SheetJS vendor copy, the P2-P4 modules and the P3 contracts are byte-identical to the production release", () => {
-  assert.equal(sha("firestore.rules.production-candidate").toUpperCase(), RULES_SHA, "the Rules candidate is exactly the live artifact");
+  assert.equal(sha("firestore.rules.production-candidate").toUpperCase(), R_P0_SHA, "GROUP P0 aligned: the Rules candidate is exactly R-P0");
+  assert.equal(shaBuf(p0ReversedBytes("firestore.rules.production-candidate", readFileSync(root + "firestore.rules.production-candidate"))).toUpperCase(), RULES_SHA, "with the P0 caps reversed it is exactly the live artifact");
   for (const f of ["firestore.rules.production-candidate", "firestore.indexes.json", "firestore.rules", "package.json", "package-lock.json", "vendor/xlsx.full.min.js", "vendor/sheetjs-0.20.3/xlsx.mjs", "group-roster.mjs",
     "curriculum-model.mjs", "curriculum-write-contract.mjs", "curriculum-queries.mjs", "curriculum-clone-delete.mjs", "curriculum-editor-view.mjs", "curriculum-admin-view.mjs", "organization-admin-view.mjs", "organization-queries.mjs", "organization-write-contract.mjs",
     "import-xlsx-container.mjs", "import-xlsx-extract.mjs", "import-xlsx-reader.mjs", "import-xlsx-worker.mjs", "import-normalize.mjs", "import-validate.mjs", "import-plan.mjs", "import-diagnostics.mjs", "import-sha256.mjs", "import-capabilities.mjs", "import-xml-wellformed.mjs",
-    "import-template.mjs", "import-template-writer.mjs", "import-batch-status.mjs", "app-environment.mjs"]) assert.equal(sha(f), shaBuf(gitBuf(BASE, f)), f + " unchanged");
+    "import-template.mjs", "import-template-writer.mjs", "import-batch-status.mjs", "app-environment.mjs"]) assert.equal(shaBuf(p0ReversedBytes(f, readFileSync(root + f))), shaBuf(gitBuf(BASE, f)), f + " unchanged");   // GROUP P0 aligned: P0 reversed first
   for (const f of ["storage.rules", "firebase.json", "cors.json"]) assert.ok(!existsSync(root + f), f + " must not exist at the repository root");
 });
 test("EDITS: index.html differs from the production release by EXACTLY the three pinned edit pairs (reversal restores the c6c66ed bytes): two cache tokens and ONE injected `auditTools` dependency", () => {
   assert.equal(INDEX_EDITS_P4S5.length, 3);
   const html = text("index.html");
-  assert.equal(shaBuf(Buffer.from(reverseP4S5IndexEdits(html), "utf8")), shaBuf(gitBuf(BASE, "index.html")));
+  assert.equal(shaBuf(Buffer.from(reverseP4S5IndexEdits(reverseP0IndexEdits(html)), "utf8")), shaBuf(gitBuf(BASE, "index.html")));   // GROUP P0 aligned: P0 -> S5
   assert.ok(html.includes('./import-center-view.mjs?v=20261014-p5b') && html.includes('./import-center-engine.mjs?v=20261014-p5b'));
   assert.equal([...html.matchAll(/auditTools:\{ firestore:\{doc,setDoc,getDocFromServer,serverTimestamp\}, actor:\(\)=>\(\{uid:STATE\.user\?\.uid\|\|null,email:STATE\.profile\?\.email\|\|STATE\.user\?\.email\|\|"",name:STATE\.profile\?\.displayName\|\|"",role:STATE\.profile\?\.role\|\|""\}\) \}/g)].length, 1, "exactly one audit dependency, with exactly four Firestore functions");
   assert.ok(!/addDoc\(collection\(db,"auditLogs"\)[^)]*import/.test(html), "the shared logAudit helper is not used for import events");
   const removed = git("diff", "-U0", "--no-color", BASE, "--", "index.html").split("\n").filter((l) => l.startsWith("-") && !l.startsWith("---")).length;
-  assert.equal(removed, 3, "index.html removed lines: " + removed);
+  assert.equal(removed, 3 + 11, "index.html removed lines: " + removed);   // GROUP P0 aligned: + exactly the 11 lines the P0 pairs rewrite
   assert.ok(/^\s*import\s*\{ createImportCenter \} from/m.test(html) && !/^\s*import\s[^;]*import-(audit|center-engine|commit-controller|run-helpers)/m.test(html), "the engine / audit module are never statically imported by the page (lazy)");
 });
 test("AUDIT MODULE: no imports; the ONLY file naming auditLogs among the import modules; creates through setDoc on a deterministic id (never addDoc / update / delete); exactly the three approved actions; the rollback barrier cannot yield `partial`", () => {

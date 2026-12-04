@@ -8,12 +8,13 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { p0ReversedBytes } from "../group-editor-p0/p0-edits.mjs";   // GROUP P0 aligned: reverse the P0 edits before this historical pin
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const BASELINE = "87ff3bd9d9086bdfdeafaf1667a5d0a6c7ebd6e2";
 const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 1 << 26 });
 const shaOf = (buf) => createHash("sha256").update(buf).digest("hex").toUpperCase();
-const sha = (file) => shaOf(readFileSync(path.join(root, file)));
+const sha = (file) => shaOf(p0ReversedBytes(file, readFileSync(path.join(root, file))));
 const baselineSha = (file) => shaOf(execFileSync("git", ["show", `${BASELINE}:${file}`], { cwd: root, maxBuffer: 1 << 26 }));
 
 test("baseline: the pinned production commit exists and is the ancestor this candidate was built on", () => {

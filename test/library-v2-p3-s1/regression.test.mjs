@@ -15,11 +15,12 @@ import {
 import { seedV1, v1Ops } from "./v1-corpus.mjs";
 import { createHash } from "node:crypto";
 import { reverseS3IndexEdits, reverseS3AdminViewEdits } from "../library-v2-p3-s3/s3-edits.mjs";   // P3-S3 aligned: older byte-pins keep their meaning by reversing the P3-S3 edits first
+import { reverseP0RulesEdits, p0ReversedBytes } from "../group-editor-p0/p0-edits.mjs";   // GROUP P0 aligned: reverse the P0 edits before this historical pin
 
-const rules = candidateRules();
+const rules = reverseP0RulesEdits(candidateRules());
 const baseline = baselineRules(rules);
 const root = new URL("../../", import.meta.url);
-const read = (p) => readFileSync(new URL(p, root));
+const read = (p) => p0ReversedBytes(p, readFileSync(new URL(p, root)));
 const shaFile = (p) => sha(read(p));
 
 test("text proof: removing the single additive P3 region restores the DEPLOYED Rules byte-for-byte; the P2-S1 region is untouched; the P3 region precedes the default-deny block", () => {

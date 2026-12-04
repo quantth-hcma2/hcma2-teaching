@@ -78,6 +78,8 @@ export const DATA_TABLE_ATTR = "data-rt-table";
 // splits the document into separate regions. Purely a DOM/editor concept: never persisted, never
 // part of the RichText V1/V2 block contract.
 export const DATA_TEXT_REGION_ATTR = "data-rt-text-region";
+export const DATA_CARET_PARAGRAPH_ATTR = "data-rt-caret-paragraph";
+export const DATA_IMAGE_ALT_ATTR = "data-rt-image-alt";
 
 // ---------------- DOM writing (RichText -> editor DOM). createElement/textContent/setAttribute
 // only — never innerHTML, matching the safe renderer's hard rule. ----------------
@@ -311,12 +313,10 @@ export function renormalizeListMarkers(doc, rootEl) {
   }
 }
 
-// Editability now lives on the shared region, not on each individual paragraph — this is what lets
-// native contenteditable handle Backspace/Delete/arrow-navigation/selection across paragraphs.
+// Regions group paragraphs for DOM surgery and list numbering. They inherit editability from the editor.
 export function createTextRegionElement(doc) {
   const el = doc.createElement("div");
   el.setAttribute(DATA_TEXT_REGION_ATTR, "1");
-  el.setAttribute("contenteditable", "true");
   return el;
 }
 
@@ -326,6 +326,20 @@ function appendRunsOrPlaceholder(doc, blockEl, runs) {
     return;
   }
   for (const run of runs) blockEl.appendChild(createRunSpan(doc, run));
+}
+
+export function createTableCell(doc, runs = []) {
+  const td = doc.createElement("td");
+  const input = doc.createElement("div");
+  input.setAttribute("contenteditable", "true");
+  input.setAttribute("role", "textbox");
+  input.setAttribute("aria-label", "Ô bảng");
+  input.setAttribute("aria-multiline", "true");
+  input.setAttribute("aria-keyshortcuts", "Alt+F10");
+  input.setAttribute("data-rt-cell", "1");
+  appendRunsOrPlaceholder(doc, input, runs);
+  td.appendChild(input);
+  return td;
 }
 
 // Builds a DocumentFragment for a validated RichText V1 document. Caller is responsible for having
@@ -344,20 +358,39 @@ export function richTextToDom(doc, richValue) {
       flushRegion();
       const el = doc.createElement("div"); el.setAttribute(DATA_BLOCK_ATTR, "image");
       el.setAttribute(DATA_IMAGE_PATH_ATTR, block.storagePath); el.setAttribute(DATA_IMAGE_MIME_ATTR, block.mimeType); el.setAttribute(DATA_IMAGE_SIZE_ATTR, String(block.size));
-      const label = doc.createElement("span"); label.textContent = "Ảnh: ";
-      const alt = doc.createElement("input"); alt.type = "text"; alt.maxLength = 300; alt.value = block.alt; alt.setAttribute("data-rt-image-alt", "1");
-      const remove=doc.createElement("button"); remove.type="button"; remove.textContent="Xóa ảnh"; remove.setAttribute("data-rt-remove-block","1");
-      el.appendChild(label); el.appendChild(alt); el.appendChild(remove); frag.appendChild(el); continue;
+      el.setAttribute("contenteditable", "false");
+      el.setAttribute("role", "group");
+      el.setAttribute("aria-label", block.alt || "Ảnh");
+      el.setAttribute("aria-keyshortcuts", "Alt+F10");
+      el.setAttribute("tabindex", "0");
+      el.setAttribute(DATA_IMAGE_ALT_ATTR, block.alt);
+      frag.appendChild(el);
+      continue;
     }
     if (block.type === "table") {
       flushRegion();
-      const el = doc.createElement("div"); el.setAttribute(DATA_BLOCK_ATTR, "table"); el.setAttribute(DATA_TABLE_ATTR, "1");
-      const table = doc.createElement("table"); const tbody = doc.createElement("tbody");
-      block.rows.forEach(row => { const tr=doc.createElement("tr"); row.cells.forEach(cell => { const td=doc.createElement("td"); const input=doc.createElement("div"); input.contentEditable="true"; input.setAttribute("role","textbox"); input.setAttribute("data-rt-cell","1"); appendRunsOrPlaceholder(doc,input,typeof cell === "string" ? (cell ? [{text:cell}] : []) : cell.runs); td.appendChild(input); tr.appendChild(td); }); tbody.appendChild(tr); });
-      table.appendChild(tbody); el.appendChild(table);
-      for (const [action,label] of [["row","+ Hàng"],["column","+ Cột"],["remove-row","− Hàng"],["remove-column","− Cột"]]) { const button=doc.createElement("button"); button.type="button"; button.textContent=label; button.setAttribute(`data-rt-table-${action}`,"1"); el.appendChild(button); }
-      const remove=doc.createElement("button"); remove.type="button"; remove.textContent="Xóa bảng"; remove.setAttribute("data-rt-remove-block","1"); el.appendChild(remove);
-      frag.appendChild(el); continue;
+      const el = doc.createElement("div");
+      el.setAttribute(DATA_BLOCK_ATTR, "table");
+      el.setAttribute(DATA_TABLE_ATTR, "1");
+      el.setAttribute("contenteditable", "false");
+      el.setAttribute("role", "group");
+      el.setAttribute("aria-label", "Bảng");
+      el.setAttribute("tabindex", "0");
+      const table = doc.createElement("table");
+      table.setAttribute("aria-label", "Bảng nội dung");
+      const tbody = doc.createElement("tbody");
+      for (const row of block.rows) {
+        const tr = doc.createElement("tr");
+        for (const cell of row.cells) {
+          const runs = typeof cell === "string" ? (cell ? [{ text: cell }] : []) : cell.runs;
+          tr.appendChild(createTableCell(doc, runs));
+        }
+        tbody.appendChild(tr);
+      }
+      table.appendChild(tbody);
+      el.appendChild(table);
+      frag.appendChild(el);
+      continue;
     }
     if (!openRegion) openRegion = createTextRegionElement(doc);
     const blockEl = createBlockElement(doc, block);
@@ -538,7 +571,7 @@ function readRecognizedBlock(node) {
     return block;
   }
   if (kind === "image") {
-    return { type:"image", storagePath:node.getAttribute(DATA_IMAGE_PATH_ATTR)||"", alt:node.querySelector('[data-rt-image-alt="1"]')?.value||"", mimeType:node.getAttribute(DATA_IMAGE_MIME_ATTR)||"", size:Number(node.getAttribute(DATA_IMAGE_SIZE_ATTR)||0) };
+    return { type:"image", storagePath:node.getAttribute(DATA_IMAGE_PATH_ATTR)||"", alt:node.getAttribute(DATA_IMAGE_ALT_ATTR)||"", mimeType:node.getAttribute(DATA_IMAGE_MIME_ATTR)||"", size:Number(node.getAttribute(DATA_IMAGE_SIZE_ATTR)||0) };
   }
   if (kind === "table") {
     const rows=Array.from(node.querySelectorAll("tr")).map(tr=>({cells:Array.from(tr.querySelectorAll('[data-rt-cell="1"]')).map(input=>({runs:readRunsFromBlock(input)}))}));
@@ -553,6 +586,12 @@ function readRecognizedBlock(node) {
 function inertParagraphFromNode(node) {
   const text = node?.textContent ?? "";
   return { type: "paragraph", runs: text.length > 0 ? [inertTextRun(text)] : [] };
+}
+
+function isUntouchedCaretParagraph(node, block) {
+  return block.type === "paragraph" && block.runs.length === 0 &&
+    node.getAttribute(DATA_CARET_PARAGRAPH_ATTR) === "1" &&
+    Object.keys(block).length === 2;
 }
 
 // Walks the editor root's children into an intermediate { version, blocks } object. Always
@@ -570,7 +609,11 @@ function domToRichTextIntermediate(rootEl) {
       let any = false;
       for (const grandchild of inner) {
         const recognized = readRecognizedBlock(grandchild);
-        if (recognized) { blocks.push(recognized); any = true; continue; }
+        if (recognized) {
+          if (!isUntouchedCaretParagraph(grandchild, recognized)) blocks.push(recognized);
+          any = true;
+          continue;
+        }
         if (isElement(grandchild) || isTextNode(grandchild)) {
           const text = grandchild.textContent ?? "";
           if (text.length > 0) { blocks.push(inertParagraphFromNode(grandchild)); any = true; }
@@ -584,7 +627,10 @@ function domToRichTextIntermediate(rootEl) {
       continue;
     }
     const recognized = readRecognizedBlock(child);
-    if (recognized) { blocks.push(recognized); continue; }
+    if (recognized) {
+      if (!isUntouchedCaretParagraph(child, recognized)) blocks.push(recognized);
+      continue;
+    }
     // Unexpected top-level node (not a recognized block div, not a region) — hostile-DOM policy.
     blocks.push(inertParagraphFromNode(child));
   }

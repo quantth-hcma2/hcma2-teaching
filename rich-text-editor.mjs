@@ -32,15 +32,20 @@
 //
 // NOT wired into index.html or any Firestore field in this gate — standalone, isolated module only.
 
-import { validateRichText, richTextToPlainText, DEFAULT_SIZE, MAX_TABLE_ROWS, MAX_TABLE_COLUMNS, MAX_INDENT_LEVEL } from "./rich-text-contract.mjs";
+import { htmlToRichBlocks } from "./rich-text-paste-html.mjs?v=group-word-paste";
+import { validateRichText, richTextToPlainText, DEFAULT_SIZE, MAX_IMAGES, MAX_TABLE_ROWS, MAX_TABLE_COLUMNS, MAX_INDENT_LEVEL } from "./rich-text-contract.mjs";
 import {
   DATA_BLOCK_ATTR,
   DATA_RUN_ATTR,
   DATA_TEXT_REGION_ATTR,
+  DATA_CARET_PARAGRAPH_ATTR,
+  DATA_IMAGE_ALT_ATTR,
   DATA_ALIGN_ATTR,
   DATA_LIST_ATTR,
   DATA_INDENT_ATTR,
   createRunSpan,
+  createTextRegionElement,
+  createTableCell,
   richTextToDom,
   legacyPlainTextToDom,
   createEmptyDocumentDom,
@@ -66,8 +71,12 @@ import {
   computeUniformState,
   normalizePastedPlainText,
   pastedTextToParagraphLines
-} from "./rich-text-editor-serializer.mjs";
+} from "./rich-text-editor-serializer.mjs?v=group-continuous-page";
 
+const ISLAND_SELECTOR = '[data-rt-block="image"],[data-rt-block="table"]';
+const CELL_SELECTOR = '[data-rt-cell="1"]';
+const PARAGRAPH_SELECTOR = '[data-rt-block="paragraph"]';
+const INCREMENTAL_INPUT_TYPES = new Set(["insertText", "deleteContentBackward", "deleteContentForward", "deleteWordBackward", "deleteWordForward"]);   // P0.1
 const DEFAULT_RUN_FORMAT = Object.freeze({ bold: false, italic: false, underline: false, strike: false, font: "default", size: DEFAULT_SIZE, color: "default" });
 
 function isBlockEl(node) {
@@ -107,6 +116,7 @@ export class RichTextEditor {
     if (!this.mountEl) throw new TypeError("RichTextEditor: options.container is required");
     this.ariaLabel = opts.ariaLabel || "Rich text content";
     this.onLimitExceeded = typeof opts.onLimitExceeded === "function" ? opts.onLimitExceeded : () => {};
+    this.onPasteNotice = typeof opts.onPasteNotice === "function" ? opts.onPasteNotice : () => {};
     this.onChange = typeof opts.onChange === "function" ? opts.onChange : () => {};
     this.onImageUpload = typeof opts.onImageUpload === "function" ? opts.onImageUpload : null;
     this.resolveImageUrl = typeof opts.resolveImageUrl === "function" ? opts.resolveImageUrl : null;
@@ -251,12 +261,39 @@ export class RichTextEditor {
 
     this.editableEl = doc.createElement("div");
     this.editableEl.setAttribute("data-rt-editable", "1");
-    this.editableEl.setAttribute("contenteditable", "false");
-    this.editableEl.setAttribute("role", "group");
+    this.editableEl.setAttribute("contenteditable", "true");
+    this.editableEl.setAttribute("role", "textbox");
+    this.editableEl.setAttribute("aria-multiline", "true");
     this.editableEl.setAttribute("aria-label", this.ariaLabel);
+
+    this.islandTools = doc.createElement("div");
+    this.islandTools.setAttribute("data-rt-island-tools", "1");
+    this.islandTools.setAttribute("role", "group");
+    this.islandTools.setAttribute("aria-label", "Công cụ khối");
+    this.islandTools.hidden = true;
+
+    this.imageTools = doc.createElement("div");
+    this.imageAltBtn = button("image-alt", "Mô tả ảnh", "Mô tả ảnh");
+    this.imageAltBtn.setAttribute("aria-expanded", "false");
+    this.imageTools.append(this.imageAltBtn, button("remove-image", "Xóa ảnh", "Xóa ảnh"));
+    this.imageAlt = doc.createElement("input");
+    this.imageAlt.type = "text";
+    this.imageAlt.maxLength = 300;
+    this.imageAlt.hidden = true;
+    this.imageAlt.setAttribute("aria-label", "Mô tả ảnh");
+    this.imageAlt.setAttribute("data-rt-alt-input", "1");
+    this.imageTools.appendChild(this.imageAlt);
+
+    this.tableTools = doc.createElement("div");
+    for (const [action, label] of [
+      ["row", "Thêm hàng dưới"], ["column", "Thêm cột phải"], ["remove-row", "Xóa hàng"],
+      ["remove-column", "Xóa cột"], ["remove-table", "Xóa bảng"]
+    ]) this.tableTools.appendChild(button(action, label, label));
+    this.islandTools.append(this.imageTools, this.tableTools);
 
     this.rootEl.appendChild(this.toolbarEl);
     this.rootEl.appendChild(this.editableEl);
+    this.rootEl.appendChild(this.islandTools);
     this.mountEl.appendChild(this.rootEl);
   }
 
@@ -268,6 +305,8 @@ export class RichTextEditor {
       // preventDefault would take effect in others, so keydown is the single source of truth here
       // to avoid a double-handling race).
       void e;
+      // P0.1: remember whether this input can only touch ONE block (see _incrementalInputContext / _handleInput).
+      this._incrementalInput = this._incrementalInputContext(e);
     };
     this._onKeyDown = (e) => this._handleKeyDown(e);
     this._onInput = (e) => this._handleInput(e);
@@ -339,21 +378,63 @@ export class RichTextEditor {
     this._onClearFormatClick = () => this._clearFormatting();
     this._onUndoClick = () => this._undo();
     this._onRedoClick = () => this._redo();
-    this._onImageClick = () => { if (this.onImageUpload) this.imageInput.click(); };
-    this._onImageChange = async () => { const file=this.imageInput.files?.[0]; this.imageInput.value=""; if(!file||!this.onImageUpload)return; this.imageBtn.disabled=true; try { const block=await this.onImageUpload(file); if(block) this.insertBlock(block); } finally { this.imageBtn.disabled=false; } };
-    this._onTableClick = () => this.insertBlock({type:"table",rows:Array.from({length:3},()=>({cells:Array.from({length:3},()=>({runs:[]}))}))});
+    this._onImageClick = () => {
+      if (!this.onImageUpload) return;
+      this._imageInsertionRange = this._editorRange();
+      this.imageInput.click();
+    };
+    this._onImageChange = async () => {
+      const file = this.imageInput.files?.[0];
+      const insertionRange = this._imageInsertionRange;
+      this._imageInsertionRange = null;
+      this.imageInput.value = "";
+      if (!file || !this.onImageUpload) return;
+      this.imageBtn.disabled = true;
+      try {
+        const block = await this.onImageUpload(file);
+        if (block && !this._destroyed) this.insertBlock(block, insertionRange);
+      } finally {
+        this.imageBtn.disabled = false;
+      }
+    };
+    this._onTableClick = () => this.insertBlock({
+      type: "table", rows: Array.from({ length: 3 }, () => ({ cells: Array.from({ length: 3 }, () => ({ runs: [] })) }))
+    });
     this._onEditorClick = e => {
-      const target=e.target;
-      if(target?.hasAttribute?.("data-rt-remove-block")){ this._flushPendingHistorySnapshot(); target.closest(`[${DATA_BLOCK_ATTR}]`)?.remove(); this._ensureParagraph(); this._commitHistorySnapshot(); this.onChange(); return; }
-      const block=target?.closest?.(`[${DATA_BLOCK_ATTR}="table"]`); if(!block)return;
-      const rows=Array.from(block.querySelectorAll("tr")); const width=rows[0]?.querySelectorAll('[data-rt-cell="1"]').length||0;
-      this._flushPendingHistorySnapshot();
-      if(target.hasAttribute("data-rt-table-row") && rows.length<MAX_TABLE_ROWS){ const tr=this.doc.createElement("tr"); for(let i=0;i<width;i++)tr.appendChild(this._newCell()); block.querySelector("tbody").appendChild(tr); }
-      else if(target.hasAttribute("data-rt-table-column") && width<MAX_TABLE_COLUMNS) rows.forEach(tr=>tr.appendChild(this._newCell()));
-      else if(target.hasAttribute("data-rt-table-remove-row") && rows.length>1) rows.at(-1).remove();
-      else if(target.hasAttribute("data-rt-table-remove-column") && width>1) rows.forEach(tr=>tr.lastElementChild.remove());
-      else return;
-      this._commitHistorySnapshot();
+      const island = e.target.closest?.(ISLAND_SELECTOR);
+      const cell = e.target.closest?.(CELL_SELECTOR);
+      if (cell) this._showIslandTools(island, cell);
+      else if (island) this._selectIsland(island);
+      else this._showIslandTools(null);
+    };
+    this._onEditorFocus = e => {
+      const island = e.target.closest?.(ISLAND_SELECTOR);
+      if (island && e.target === island) this._selectIsland(island);
+      else if (island) this._showIslandTools(island, e.target.closest(CELL_SELECTOR));
+    };
+    this._onRootFocusOut = e => {
+      if (!this.rootEl.contains(e.relatedTarget)) this._showIslandTools(null);
+    };
+    this._onIslandViewportChange = () => {
+      if (!this.islandTools.hidden) this._positionIslandTools();
+    };
+    this._onIslandToolClick = e => this._handleIslandTool(e.target.closest("[data-rt-action]")?.getAttribute("data-rt-action"));
+    this._onIslandToolKeyDown = e => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      const { _activeIsland: island, _activeCell: cell } = this;
+      if (this.imageAlt === e.target) this._toggleImageAlt(false);
+      else if (cell) this._focusParagraph(cell, 0);
+      else if (island) this._selectIsland(island);
+    };
+    this._onImageAltInput = () => {
+      const island = this._activeIsland;
+      if (!island || island.getAttribute(DATA_BLOCK_ATTR) !== "image") return;
+      const alt = this.imageAlt.value;
+      island.setAttribute(DATA_IMAGE_ALT_ATTR, alt);
+      island.setAttribute("aria-label", alt || "Ảnh");
+      island.querySelector("img").alt = alt;
+      this._queueHistorySnapshot();
       this.onChange();
     };
 
@@ -373,10 +454,19 @@ export class RichTextEditor {
     this.clearFormatBtn.addEventListener("click", this._onClearFormatClick);
     this.undoBtn.addEventListener("click", this._onUndoClick);
     this.redoBtn.addEventListener("click", this._onRedoClick);
+    for (const btn of [this.imageBtn, this.tableBtn]) btn.addEventListener("mousedown", this._onToolbarButtonMouseDown);
     this.imageBtn.addEventListener("click", this._onImageClick);
     this.imageInput.addEventListener("change", this._onImageChange);
     this.tableBtn.addEventListener("click", this._onTableClick);
     this.editableEl.addEventListener("click", this._onEditorClick);
+    this.editableEl.addEventListener("focusin", this._onEditorFocus);
+    this.rootEl.addEventListener("focusout", this._onRootFocusOut);
+    this.islandTools.addEventListener("click", this._onIslandToolClick);
+    this.islandTools.addEventListener("keydown", this._onIslandToolKeyDown);
+    this.imageAlt.addEventListener("input", this._onImageAltInput);
+    this.win?.addEventListener("scroll", this._onIslandViewportChange, { capture: true, passive: true });
+    this.win?.addEventListener("resize", this._onIslandViewportChange);
+    this.win?.visualViewport?.addEventListener("resize", this._onIslandViewportChange);
   }
 
   // Returns the Selection object with a live Range restored into the editable region, using a
@@ -428,10 +518,19 @@ export class RichTextEditor {
     this.colorSelect.removeEventListener("change", this._onColorChange);
     this.lineSpacingSelect.removeEventListener("change", this._onLineSpacingChange);
     this.spacingSelect.removeEventListener("change", this._onSpacingChange);
+    for (const btn of [this.imageBtn, this.tableBtn]) btn.removeEventListener("mousedown", this._onToolbarButtonMouseDown);
     this.imageBtn.removeEventListener("click", this._onImageClick);
     this.imageInput.removeEventListener("change", this._onImageChange);
     this.tableBtn.removeEventListener("click", this._onTableClick);
     this.editableEl.removeEventListener("click", this._onEditorClick);
+    this.editableEl.removeEventListener("focusin", this._onEditorFocus);
+    this.rootEl.removeEventListener("focusout", this._onRootFocusOut);
+    this.islandTools.removeEventListener("click", this._onIslandToolClick);
+    this.islandTools.removeEventListener("keydown", this._onIslandToolKeyDown);
+    this.imageAlt.removeEventListener("input", this._onImageAltInput);
+    this.win?.removeEventListener("scroll", this._onIslandViewportChange, true);
+    this.win?.removeEventListener("resize", this._onIslandViewportChange);
+    this.win?.visualViewport?.removeEventListener("resize", this._onIslandViewportChange);
     for (const sel of [this.fontSelect, this.sizeSelect, this.colorSelect, this.lineSpacingSelect, this.spacingSelect]) {
       sel.removeEventListener("mousedown", this._onSelectMouseDown);
     }
@@ -445,7 +544,14 @@ export class RichTextEditor {
   // ---------------- Trusted export / load API ----------------
 
   getRichText() {
-    return serializeToRichText(this.editableEl);
+    if (this._pasteInProgress) return { ok: false, reason: "internal_error" };
+    const result = serializeToRichText(this.editableEl);
+    // Loading legacy strings or explicit defaults can canonicalize their DOM representation.
+    // Return the original JSON for a genuinely unchanged document, including after Undo.
+    if (result.ok && this._loadedRichText && richTextDeepEqual(result.value, this._loadedRichText.canonical)) {
+      return { ok: true, value: structuredClone(this._loadedRichText.original) };
+    }
+    return result;
   }
 
   // Derived from richTextToPlainText() only — never independently scraped from the DOM. When the
@@ -462,18 +568,21 @@ export class RichTextEditor {
     if (!validateRichText(value)) return { ok: false, reason: "invalid_value" };
     this._clearEditable();
     this.editableEl.appendChild(richTextToDom(this.doc, value));
+    this._ensureParagraph();
     this._hydrateImages();
     this._pendingFormat = { ...DEFAULT_RUN_FORMAT };
     // Loading a document starts a FRESH history context — Undo should never reach back past the
     // point a document was (re)loaded. Re-derived from the built DOM (not the input `value`
     // directly) so the baseline exactly matches what export would produce from this DOM state.
     this._initHistoryFromCurrentDom();
+    this._loadedRichText = { original: structuredClone(value), canonical: this._history[0] };
     this._refreshToolbarFromSelection();
     this.onChange();
     return { ok: true };
   }
 
   setPlainText(text) {
+    this._loadedRichText = null;
     this._clearEditable();
     if (text === "" || text === null || text === undefined) {
       this.editableEl.appendChild(createEmptyDocumentDom(this.doc));
@@ -493,24 +602,265 @@ export class RichTextEditor {
   }
 
   _clearEditable() {
+    this._showIslandTools(null);
+    this._lastCaretRange = null;
+    this._imageInsertionRange = null;
     while (this.editableEl.firstChild) this.editableEl.removeChild(this.editableEl.firstChild);
   }
 
-  _newCell() { const td=this.doc.createElement("td"), input=this.doc.createElement("div"); input.contentEditable="true"; input.setAttribute("role","textbox"); input.setAttribute("data-rt-cell","1"); input.appendChild(this.doc.createElement("br")); td.appendChild(input); return td; }
-
-  _ensureParagraph() { if(!this.editableEl.querySelector(`[${DATA_BLOCK_ATTR}="paragraph"]`)) this.editableEl.appendChild(createEmptyDocumentDom(this.doc)); }
-
-  insertBlock(block) {
-    const candidate={version:2,blocks:[block]};
-    if(!validateRichText(candidate)) return {ok:false,reason:"invalid_value"};
-    this._flushPendingHistorySnapshot();
-    this.editableEl.appendChild(richTextToDom(this.doc,candidate)); this._hydrateImages();
-    this._ensureParagraph(); this._renormalizeListMarkers(); this._commitHistorySnapshot(); this.onChange(); return {ok:true};
+  _caretParagraph() {
+    const paragraph = createEmptyParagraphElement(this.doc);
+    paragraph.setAttribute(DATA_CARET_PARAGRAPH_ATTR, "1");
+    return paragraph;
   }
 
-  _hydrateImages(){
-    if(!this.resolveImageUrl)return;
-    this.editableEl.querySelectorAll('[data-rt-block="image"]').forEach(el=>{if(el.querySelector("img"))return;const img=this.doc.createElement("img");img.alt=el.querySelector('[data-rt-image-alt="1"]')?.value||"";img.style.maxWidth="100%";img.style.display="block";img.style.margin="8px auto";el.prepend(img);Promise.resolve(this.resolveImageUrl(el.getAttribute("data-rt-image-path"))).then(url=>{if(typeof url==="string"&&/^(?:https?:\/\/|blob:)/i.test(url)&&img.isConnected){img.src=url;if(/^blob:/i.test(url)&&typeof img.addEventListener==="function"){const revoke=()=>URL.revokeObjectURL(url);img.addEventListener("load",revoke,{once:true});img.addEventListener("error",revoke,{once:true});}}}).catch(()=>{img.alt="Không tải được ảnh";});});
+  _ensureParagraph() {
+    for (const island of this.editableEl.querySelectorAll(ISLAND_SELECTOR)) {
+      if (!island.previousElementSibling?.hasAttribute(DATA_TEXT_REGION_ATTR)) {
+        const region = createTextRegionElement(this.doc);
+        region.appendChild(this._caretParagraph());
+        island.before(region);
+      }
+      if (!island.nextElementSibling) {
+        const region = createTextRegionElement(this.doc);
+        region.appendChild(this._caretParagraph());
+        island.after(region);
+      }
+    }
+    if (!this.editableEl.querySelector(PARAGRAPH_SELECTOR)) {
+      this.editableEl.appendChild(createEmptyDocumentDom(this.doc));
+    }
+  }
+
+  _editorRange() {
+    const selection = this._getSelection();
+    if (this._selectionIsInsideEditor(selection)) {
+      const range = selection.getRangeAt(0);
+      if (this._blockAncestor(range.startContainer)) return range.cloneRange();
+    }
+    const saved = this._lastCaretRange;
+    if (saved && this.editableEl.contains(saved.startContainer)) return saved.cloneRange();
+    return null;
+  }
+
+  insertBlock(block, insertionRange = this._editorRange()) {
+    const candidate = { version: 2, blocks: [block] };
+    if (!validateRichText(candidate) || block.type === "paragraph" || this._pasteInProgress) {
+      return { ok: false, reason: "invalid_value" };
+    }
+    this._flushPendingHistorySnapshot();
+    const snapshot = Array.from(this.editableEl.childNodes, node => node.cloneNode(true));
+    const anchor = insertionRange && this.editableEl.contains(insertionRange.startContainer)
+      ? this._blockAncestor(insertionRange.startContainer) : null;
+    const table = anchor?.closest(ISLAND_SELECTOR);
+    let caret;
+    if (this._activeIsland && !anchor) {
+      const fragment = richTextToDom(this.doc, candidate);
+      const inserted = fragment.firstElementChild;
+      this._activeIsland.after(fragment);
+      this._ensureParagraph();
+      caret = this._besideIsland(inserted, 1);
+    } else {
+      // Inserting from a cell goes after its table. Compound blocks never nest in cells.
+      const paragraph = table ? this._besideIsland(table, 1) :
+        (anchor && this.editableEl.contains(anchor) ? anchor : this.editableEl.querySelectorAll(PARAGRAPH_SELECTOR)[this._paragraphCount() - 1]);
+      const offset = paragraph === anchor ? this._caretOffset(paragraph, insertionRange) : table ? 0 : this._textLength(paragraph);
+      this._focusParagraph(paragraph, offset);
+      caret = this._insertBlockFragment(paragraph, candidate.blocks).block;
+    }
+    this._renormalizeListMarkers();
+    const result = serializeToRichText(this.editableEl);
+    if (!result.ok) {
+      this.editableEl.replaceChildren(...snapshot);
+      this._hydrateImages();
+      this._showIslandTools(null);
+      this._placeCaretAtDocumentEnd();
+      this.onLimitExceeded({ operation: "insert", reason: result.reason });
+      return result;
+    }
+    this._hydrateImages();
+    this._focusParagraph(caret, 0);
+    this._commitHistorySnapshot();
+    this.onChange();
+    return { ok: true };
+  }
+
+  _hydrateImages() {
+    for (const block of this.editableEl.querySelectorAll('[data-rt-block="image"]')) {
+      if (block.querySelector("img")) continue;
+      const img = this.doc.createElement("img");
+      img.alt = block.getAttribute(DATA_IMAGE_ALT_ATTR);
+      img.draggable = false;
+      block.appendChild(img);
+      if (!this.resolveImageUrl) continue;
+      Promise.resolve(this.resolveImageUrl(block.getAttribute("data-rt-image-path"))).then(url => {
+        if (typeof url !== "string" || !/^(?:https?:\/\/|blob:)/i.test(url)) return;
+        if (/^blob:/i.test(url)) {
+          const revoke = () => URL.revokeObjectURL(url);
+          if (!img.isConnected) { revoke(); return; }
+          img.addEventListener("load", revoke, { once: true });
+          img.addEventListener("error", revoke, { once: true });
+        }
+        if (img.isConnected) img.src = url;
+      }).catch(() => { img.alt = "Không tải được ảnh"; });
+    }
+  }
+
+  _showIslandTools(island, cell = null) {
+    if (this._activeIsland === island && this._activeCell === cell) return;
+    this._toggleImageAlt(false, false);
+    this._activeIsland?.removeAttribute("data-rt-selected");
+    this._activeIsland = island;
+    this._activeCell = cell;
+    const image = island?.getAttribute(DATA_BLOCK_ATTR) === "image";
+    const table = !!cell;
+    this.islandTools.hidden = !image && !table;
+    this.imageTools.hidden = !image;
+    this.tableTools.hidden = !table;
+    if (image || table) {
+      island.setAttribute("data-rt-selected", "1");
+      this._positionIslandTools();
+    }
+    if (!table) return;
+    const rows = island.querySelectorAll("tr");
+    const width = rows[0].cells.length;
+    for (const [action, disabled] of [
+      ["row", rows.length >= MAX_TABLE_ROWS], ["column", width >= MAX_TABLE_COLUMNS],
+      ["remove-row", rows.length === 1], ["remove-column", width === 1]
+    ]) this.tableTools.querySelector(`[data-rt-action="${action}"]`).disabled = disabled;
+  }
+
+  _positionIslandTools() {
+    const anchor = this._activeCell || this._activeIsland;
+    if (!anchor || !this.win) return;
+    const { left, right } = this.rootEl.getBoundingClientRect();
+    const rect = anchor.getBoundingClientRect();
+    const viewport = this.win.visualViewport;
+    const viewTop = viewport?.offsetTop || 0;
+    const viewBottom = viewTop + (viewport?.height || this.win.innerHeight);
+    const style = this.islandTools.style;
+    style.left = `${Math.max(8, left + 8)}px`;
+    style.right = `${Math.max(8, this.doc.documentElement.clientWidth - right + 8)}px`;
+    const height = this.islandTools.offsetHeight;
+    const below = rect.bottom + 4;
+    const above = rect.top - height - 4;
+    const preferred = below + height <= viewBottom - 8 || above < viewTop + 8 ? below : above;
+    style.top = `${Math.max(viewTop + 8, Math.min(preferred, viewBottom - height - 8))}px`;
+    style.visibility = rect.bottom < viewTop || rect.top > viewBottom ? "hidden" : "";
+  }
+
+  _selectIsland(island) {
+    this._lastCaretRange = null;
+    const selection = this._getSelection();
+    selection?.removeAllRanges();
+    this._showIslandTools(island);
+    if (this.doc.activeElement !== island) island.focus({ preventScroll: true });
+    island.scrollIntoView?.({ block: "nearest" });
+  }
+
+  _toggleImageAlt(open, focus = true) {
+    this.imageAlt.hidden = !open;
+    this.imageAltBtn.setAttribute("aria-expanded", String(open));
+    if (!focus) return;
+    this._positionIslandTools();
+    if (open) {
+      this.imageAlt.value = this._activeIsland.getAttribute(DATA_IMAGE_ALT_ATTR) || "";
+      this.imageAlt.focus();
+    } else this.imageAltBtn.focus();
+  }
+
+  _handleIslandTool(action) {
+    const { _activeIsland: island, _activeCell: cell } = this;
+    if (!island || !this.editableEl.contains(island) || !action || this._pasteInProgress) return;
+    if (action === "image-alt") {
+      this._toggleImageAlt(this.imageAlt.hidden);
+    } else if (action === "remove-image" || action === "remove-table") {
+      this._removeIsland(island);
+    } else if (cell) {
+      this._editTable(island, cell, action);
+    }
+  }
+
+  _editTable(island, cell, action) {
+    const rows = Array.from(island.querySelectorAll("tr"));
+    const row = cell.closest("tr");
+    const rowIndex = rows.indexOf(row);
+    const column = cell.parentElement.cellIndex;
+    const width = row.cells.length;
+    let target = cell;
+    this._flushPendingHistorySnapshot();
+    if (action === "row" && rows.length < MAX_TABLE_ROWS) {
+      const added = this.doc.createElement("tr");
+      for (let i = 0; i < width; i++) added.appendChild(createTableCell(this.doc));
+      row.after(added);
+      target = added.cells[0].firstElementChild;
+    } else if (action === "column" && width < MAX_TABLE_COLUMNS) {
+      rows.forEach(tr => tr.cells[column].after(createTableCell(this.doc)));
+      target = row.cells[column + 1].firstElementChild;
+    } else if (action === "remove-row" && rows.length > 1) {
+      row.remove();
+      target = (rows[rowIndex + 1] || rows[rowIndex - 1]).cells[column].firstElementChild;
+    } else if (action === "remove-column" && width > 1) {
+      rows.forEach(tr => tr.cells[column].remove());
+      target = row.cells[Math.min(column, width - 2)].firstElementChild;
+    } else return;
+    this._focusParagraph(target, 0);
+    this._showIslandTools(island, target);
+    this._commitHistorySnapshot();
+    this.onChange();
+  }
+
+  _removeIsland(island) {
+    this._flushPendingHistorySnapshot();
+    const after = this._besideIsland(island, 1);
+    const before = this._besideIsland(island, -1);
+    island.remove();
+    this._showIslandTools(null);
+    // Caret-only edge paragraphs were private to the island. Prefer an existing
+    // authored paragraph, or retain a single empty caret if this was the whole document.
+    let caret = after;
+    let offset = 0;
+    if (after?.hasAttribute(DATA_CARET_PARAGRAPH_ATTR) && before) {
+      this._removeCaretParagraph(after);
+      caret = before;
+      offset = this._textLength(before);
+    } else if (before?.hasAttribute(DATA_CARET_PARAGRAPH_ATTR)) this._removeCaretParagraph(before);
+    this._mergeAdjacentRegions();
+    this._ensureParagraph();
+    this._renormalizeListMarkers();
+    this._focusParagraph(this.editableEl.contains(caret) ? caret : this._firstBlock(), offset);
+    this._commitHistorySnapshot();
+    this.onChange();
+  }
+
+  _removeCaretParagraph(paragraph) {
+    const region = paragraph.parentElement;
+    paragraph.remove();
+    if (!region.firstElementChild) region.remove();
+  }
+
+  _besideIsland(island, direction) {
+    const region = direction < 0 ? island.previousElementSibling : island.nextElementSibling;
+    if (!region?.hasAttribute(DATA_TEXT_REGION_ATTR)) return null;
+    return direction < 0 ? region.lastElementChild : region.firstElementChild;
+  }
+
+  _textLength(block) {
+    return Array.from(block?.childNodes || []).filter(isRunSpan).reduce((length, run) => length + run.textContent.length, 0);
+  }
+
+  _caretOffset(block, range) {
+    const { span, offset } = this._resolveBoundary(range.startContainer, range.startOffset);
+    return span ? this._blockCharOffset(block, span.firstChild, offset) : 0;
+  }
+
+  _focusParagraph(block, offset) {
+    if (!block) return;
+    const cell = block.hasAttribute("data-rt-cell");
+    (cell ? block : this.editableEl).focus({ preventScroll: true });
+    this._placePasteCaret(block, Math.min(offset, this._textLength(block)));
+    this._showIslandTools(cell ? block.closest(ISLAND_SELECTOR) : null, cell ? block : null);
+    block.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }
 
   // ---------------- Selection helpers ----------------
@@ -920,6 +1270,7 @@ export class RichTextEditor {
     try {
       this._clearEditable();
       this.editableEl.appendChild(richTextToDom(this.doc, snapshot));
+      this._ensureParagraph();
       this._hydrateImages();
       this._pendingFormat = { ...DEFAULT_RUN_FORMAT };
       this._placeCaretAtDocumentEnd();
@@ -1081,6 +1432,14 @@ export class RichTextEditor {
   _handleSelectionChange() {
     const sel = this._getSelection();
     if (!sel || !this._selectionIsInsideEditor(sel)) return;
+    if (this.islandTools.contains(this.doc.activeElement)) return;
+    const activeRange = sel.getRangeAt(0);
+    const anchor = this._blockAncestor(activeRange.startContainer);
+    if (anchor) {
+      this._lastCaretRange = activeRange.cloneRange();
+      const cell = anchor.hasAttribute("data-rt-cell") ? anchor : null;
+      this._showIslandTools(cell?.closest(ISLAND_SELECTOR) || null, cell);
+    }
     if (sel.rangeCount > 0 && !sel.getRangeAt(0).collapsed && sel.getRangeAt(0).toString().length > 0) {
       // Continuously remember the most recent non-collapsed, non-empty in-editor selection. A
       // toolbar interaction (clicking a button, opening a <select>) can collapse/relocate the live
@@ -1127,6 +1486,8 @@ export class RichTextEditor {
   // ---------------- Enter / paragraph splitting ----------------
 
   _handleKeyDown(e) {
+    if (e.isComposing || this._isComposing || this._pasteInProgress) return;
+    if (this._handleIslandKeyDown(e)) { e.preventDefault(); return; }
     if (e.key === "Backspace" || e.key === "Delete") {
       // A switch from inserting to deleting is a natural undo-group boundary (matching most real
       // editors): flush any pending typed-text checkpoint now, BEFORE the native deletion runs, so
@@ -1142,6 +1503,7 @@ export class RichTextEditor {
       const cell=sel?.rangeCount ? (sel.getRangeAt(0).startContainer.nodeType===1?sel.getRangeAt(0).startContainer:sel.getRangeAt(0).startContainer.parentNode)?.closest?.('[data-rt-cell="1"]') : null;
       if(cell){ this._insertTextAtCaret("\n"); return; }
       const currentBlock = this._currentBlock();
+      currentBlock?.removeAttribute(DATA_CARET_PARAGRAPH_ATTR);
       if (currentBlock && currentBlock.getAttribute(DATA_BLOCK_ATTR) === "paragraph" && effectiveBlockList(currentBlock) && this._blockIsEmpty(currentBlock)) {
         // Word-like: Enter on an empty list item exits the list in place, rather than adding yet
         // another empty bullet/number — this one paragraph becomes a plain paragraph, no new line.
@@ -1170,6 +1532,108 @@ export class RichTextEditor {
     }
   }
 
+  _handleIslandKeyDown(e) {
+    const { key } = e;
+    const selected = e.target?.closest?.(ISLAND_SELECTOR);
+    if (!selected && !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Tab", "Backspace", "Delete", "F10"].includes(key)) return false;
+    const range = this._editorRange();
+    const block = range && this._blockAncestor(range.startContainer);
+    const cell = block?.hasAttribute("data-rt-cell") ? block : null;
+    if (e.altKey && key === "F10" && (selected || cell) && !this.islandTools.hidden) {
+      (cell ? this.tableTools : this.imageTools).querySelector("button:not(:disabled)")?.focus();
+      return true;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) return false;
+    const direction = key === "ArrowLeft" || key === "ArrowUp" ? -1 :
+      key === "ArrowRight" || key === "ArrowDown" ? 1 : 0;
+
+    if (selected && e.target === selected) {
+      if (key === "Backspace" || key === "Delete") { this._removeIsland(selected); return true; }
+      if (direction && !e.shiftKey) {
+        const next = selected.getAttribute(DATA_BLOCK_ATTR) === "table" && direction > 0
+          ? selected.querySelector(CELL_SELECTOR) : this._besideIsland(selected, direction);
+        this._focusParagraph(next, direction < 0 ? this._textLength(next) : 0);
+        return true;
+      }
+      if (key === "Tab" && !e.shiftKey) {
+        const firstCell = selected.querySelector(CELL_SELECTOR);
+        if (firstCell) this._focusParagraph(firstCell, 0);
+        else this.imageAltBtn.focus();
+        return true;
+      }
+      if (selected.getAttribute(DATA_BLOCK_ATTR) === "image" && (key === "Enter" || Array.from(key).length === 1)) {
+        this._flushPendingHistorySnapshot();
+        const next = this._besideIsland(selected, 1);
+        const paragraph = next.hasAttribute(DATA_CARET_PARAGRAPH_ATTR) ? next : createEmptyParagraphElement(this.doc);
+        if (paragraph !== next) next.before(paragraph);
+        paragraph.removeAttribute(DATA_CARET_PARAGRAPH_ATTR);
+        this._focusParagraph(paragraph, 0);
+        if (key !== "Enter") this._insertTextAtCaret(key);
+        this._commitHistorySnapshot();
+        this.onChange();
+        return true;
+      }
+      return false;
+    }
+
+    if (cell) {
+      const table = cell.closest(ISLAND_SELECTOR);
+      const cells = Array.from(table.querySelectorAll(CELL_SELECTOR));
+      if (key === "Tab") {
+        const next = cells[cells.indexOf(cell) + (e.shiftKey ? -1 : 1)];
+        if (next) this._focusParagraph(next, 0);
+        else if (!e.shiftKey && cell.closest("tr").rowIndex === MAX_TABLE_ROWS - 1) {
+          this._focusParagraph(this._besideIsland(table, 1), 0);
+        } else if (!e.shiftKey) this._editTable(table, cell, "row");
+        else this._selectIsland(table);
+        return true;
+      }
+      if (!range.collapsed || e.shiftKey) return false;
+      const row = cell.closest("tr");
+      const offset = this._caretOffset(cell, range);
+      if (key === "ArrowUp" && row.rowIndex === 0 && offset === 0) {
+        const previous = this._besideIsland(table, -1);
+        this._focusParagraph(previous, this._textLength(previous));
+        return true;
+      }
+      if (key === "ArrowDown" && row === table.querySelector("tbody").lastElementChild) {
+        this._focusParagraph(this._besideIsland(table, 1), 0);
+        return true;
+      }
+      if ((key === "ArrowLeft" && offset === 0) || (key === "ArrowRight" && offset === this._textLength(cell))) {
+        const next = cells[cells.indexOf(cell) + direction] || this._besideIsland(table, direction);
+        this._focusParagraph(next, direction < 0 ? this._textLength(next) : 0);
+        return true;
+      }
+      return false;
+    }
+
+    if (!block || !range.collapsed || e.shiftKey) return false;
+    const offset = this._caretOffset(block, range);
+    const length = this._textLength(block);
+    const region = block.parentElement;
+    const previous = !block.previousElementSibling && region.previousElementSibling;
+    const next = !block.nextElementSibling && region.nextElementSibling;
+    const edge = direction < 0 ? previous : next;
+    if ((key === "Backspace" && offset === 0 && previous?.matches?.(ISLAND_SELECTOR)) ||
+        (key === "Delete" && offset === length && next?.matches?.(ISLAND_SELECTOR))) {
+      this._selectIsland(key === "Backspace" ? previous : next);
+      return true;
+    }
+    if (!direction || !edge?.matches?.(ISLAND_SELECTOR)) return false;
+    const atEdge = direction < 0 ? offset === 0 : offset === length;
+    if (!atEdge) {
+      if (key !== "ArrowUp" && key !== "ArrowDown") return false;
+      const caret = range.getBoundingClientRect?.();
+      const bounds = block.getBoundingClientRect();
+      if (!caret?.height || (direction < 0 ? caret.bottom - bounds.top : bounds.bottom - caret.top) > caret.height + 7) return false;
+    }
+    if (edge.getAttribute(DATA_BLOCK_ATTR) === "table" && direction < 0) {
+      this._focusParagraph(Array.from(edge.querySelectorAll(CELL_SELECTOR)).at(-1), 0);
+    } else this._selectIsland(edge);
+    return true;
+  }
+
   _deleteSelectionContents(range) {
     const spans = this._getExactRunSpansForRange(range);
     for (const span of spans) {
@@ -1188,7 +1652,7 @@ export class RichTextEditor {
     }
   }
 
-  _insertParagraphBreakAtCaret() {
+  _insertParagraphBreakAtCaret({ silent = false } = {}) {
     const sel = this._getSelection();
     if (!sel || !this._selectionIsInsideEditor(sel) || sel.rangeCount === 0) return;
     let range = sel.getRangeAt(0);
@@ -1216,8 +1680,7 @@ export class RichTextEditor {
       void right;
     }
 
-    // Editability now lives on the shared text region (currentBlock.parentNode), not on each
-    // paragraph individually — the new block inherits it natively from that same region.
+    // The new paragraph inherits editability from the editor root.
     const newBlock = this.doc.createElement("div");
     newBlock.setAttribute(DATA_BLOCK_ATTR, "paragraph");
     // Word-like Enter inheritance: the newly-split paragraph starts with the SAME alignment/list/
@@ -1239,7 +1702,7 @@ export class RichTextEditor {
     // the new block gets its own fresh marker from _renormalizeListMarkers below.
     let moveStart;
     if (anchorSpan) {
-      moveStart = anchorSpan.nextSibling;
+      moveStart = resolved.offset === 0 ? anchorSpan : anchorSpan.nextSibling;
     } else {
       // Caret was at a position with no run to its left (start of block, or empty block) — the
       // whole block's content (if any, excluding its marker) moves to the new block, leaving the
@@ -1256,7 +1719,7 @@ export class RichTextEditor {
     this._ensureBlockHasContent(newBlock);
 
     currentBlock.parentNode.insertBefore(newBlock, currentBlock.nextSibling);
-    this._renormalizeListMarkers();
+    if (!silent) this._renormalizeListMarkers();
 
     // Place the caret at the very start of the new block.
     const newRange = this.doc.createRange();
@@ -1269,6 +1732,8 @@ export class RichTextEditor {
     newRange.collapse(true);
     sel.removeAllRanges();
     sel.addRange(newRange);
+
+    if (silent) return newBlock;
 
     // Debounced, same bucket as native typing: Enter is a normal part of a typing flow, and a
     // fast "Enter, keep typing" burst should coalesce into one undo step like everything else.
@@ -1304,11 +1769,34 @@ export class RichTextEditor {
   _handleInput() {
     if (this._isComposing) return;
     const restore = this._captureCaretForNormalize();
-    this._normalizeAllBlocks();
+    // P0.1 (incremental normalization): native typing/deleting inside ONE paragraph or cell can only change that block, so
+    // only that block is normalized (the same _normalizeBlock as the full pass). Anything else - paste, a paragraph merge or
+    // split, a multi-block selection, IME composition end, an unknown input type, or any doubt - keeps the full pass.
+    const incremental = this._incrementalInput; this._incrementalInput = null;
+    if (incremental && incremental.block.isConnected && restore && restore.block === incremental.block &&
+        this._paragraphCount() === incremental.paragraphs) this._normalizeBlock(incremental.block);
+    else this._normalizeAllBlocks();
     this._restoreCaretAfterNormalize(restore);
     this._queueHistorySnapshot();
     this._handleSelectionChange();
     this.onChange();
+  }
+
+  // P0.1: the single block a native input can change, or null when the input may change more than one block (or the
+  // input comes from a form control such as an image's alt field). Recorded on beforeinput, consumed by _handleInput.
+  _incrementalInputContext(e) {
+    if (!e || !INCREMENTAL_INPUT_TYPES.has(e.inputType) || this._isComposing) return null;
+    if (e.target && e.target !== this.editableEl && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName || "")) return null;
+    const sel = this._getSelection();
+    if (!sel || sel.rangeCount === 0 || !this._selectionIsInsideEditor(sel)) return null;
+    const range = sel.getRangeAt(0);
+    const block = this._blockAncestor(range.startContainer);
+    if (!block || this._blockAncestor(range.endContainer) !== block) return null;
+    return { block, paragraphs: this._paragraphCount() };
+  }
+
+  _paragraphCount() {
+    return this.editableEl.querySelectorAll(`[${DATA_BLOCK_ATTR}="paragraph"]`).length;
   }
 
   // Captures the caret as a block-relative character offset (the same DOM-mutation-independent
@@ -1357,9 +1845,7 @@ export class RichTextEditor {
   // runs/block).
   _normalizeAllBlocks() {
     const blocks = Array.from(this.editableEl.querySelectorAll(`[${DATA_BLOCK_ATTR}="paragraph"],[data-rt-cell="1"]`));
-    if (!this.editableEl.querySelector(`[${DATA_BLOCK_ATTR}="paragraph"]`)) {
-      this.editableEl.appendChild(createEmptyDocumentDom(this.doc));
-    }
+    this._ensureParagraph();
     for (const block of blocks) this._normalizeBlock(block);
     // Defensive only: native multi-paragraph Backspace/Delete across a selection could in principle
     // remove every paragraph out of a text region. Re-arm any region left with none, the same way
@@ -1402,6 +1888,7 @@ export class RichTextEditor {
     }
     this._ensureBlockHasContent(block);
     this._mergeAdjacentRunsInBlock(block);
+    if (!this._blockIsEmpty(block)) block.removeAttribute(DATA_CARET_PARAGRAPH_ATTR);
   }
 
   _runToWrite(formatInfo, text) {
@@ -1416,12 +1903,184 @@ export class RichTextEditor {
     return run;
   }
 
-  // ---------------- Paste (plain-text only) ----------------
+  // ---------------- Paste ----------------
 
   _handlePaste(e) {
     e.preventDefault();
-    const clipboardData = e.clipboardData || (this.win && this.win.clipboardData);
-    const raw = clipboardData ? clipboardData.getData("text/plain") : "";
+    if (this._pasteInProgress) return;
+    const clipboardData = e.clipboardData || this.win?.clipboardData;
+    const raw = clipboardData?.getData("text/plain") || "";
+    const selection = this._getSelection();
+    if (!selection?.rangeCount || !this._selectionIsInsideEditor(selection)) return;
+    const range = selection.getRangeAt(0);
+    const block = this._blockAncestor(range.startContainer);
+    const endBlock = this._blockAncestor(range.endContainer);
+    const html = clipboardData?.getData("text/html");
+    if (html && block && !block.hasAttribute("data-rt-cell") && !endBlock?.hasAttribute("data-rt-cell")) {
+      const parsed = htmlToRichBlocks(this.doc, html, { rtf: clipboardData.getData("text/rtf") });
+      if (parsed?.blocks.length) return this._pasteRichBlocks(parsed, range, block);
+      if (parsed?.notices.length) this.onPasteNotice(parsed.notices);
+    }
+    return this._pastePlainText(raw);
+  }
+
+  async _pasteRichBlocks({ blocks, images, notices }, range, block) {
+    this._flushPendingHistorySnapshot();
+    const snapshot = Array.from(this.editableEl.childNodes, node => node.cloneNode(true));
+    const selector = `[${DATA_BLOCK_ATTR}="paragraph"]`;
+    const blockIndex = Array.from(this.editableEl.querySelectorAll(selector)).indexOf(block);
+    const boundary = this._resolveBoundary(range.startContainer, range.startOffset);
+    const offset = boundary.span
+      ? this._blockCharOffset(block, boundary.span.firstChild, boundary.offset)
+      : 0;
+    if (!range.collapsed) this._deleteSelectionContents(range);
+
+    const restore = () => {
+      this.editableEl.replaceChildren(...snapshot);
+      this._hydrateImages();
+      this._placePasteCaret(this.editableEl.querySelectorAll(selector)[blockIndex], offset);
+    };
+
+    const uploads = new Map();
+    let skipped = 0;
+    if (images.length) {
+      const occupied = this.editableEl.querySelectorAll(`[${DATA_BLOCK_ATTR}="image"]`).length;
+      const editingHosts = [this.editableEl, ...this.editableEl.querySelectorAll(CELL_SELECTOR)];
+      const editableValues = editingHosts.map(host => host.getAttribute("contenteditable"));
+      const status = this.doc.createElement("div");
+      status.setAttribute("role", "status");
+      status.textContent = "Đang dán…";
+      this.rootEl.appendChild(status);
+      this._pasteInProgress = true;
+      const toolbarWasInert = this.toolbarEl.inert;
+      const editableWasInert = this.editableEl.inert;
+      this.toolbarEl.inert = true;
+      this.editableEl.inert = true;
+      for (const host of editingHosts) host.setAttribute("contenteditable", "false");
+      try {
+        for (const { index, bytes, mimeType } of images) {
+          if (this._destroyed) return;
+          if (!this.onImageUpload || occupied + uploads.size >= MAX_IMAGES) { skipped++; continue; }
+          try {
+            const extension = mimeType === "image/jpeg" ? "jpg" : mimeType.slice(6);
+            const file = new this.doc.defaultView.File([bytes], `pasted-${index + 1}.${extension}`, { type: mimeType });
+            const uploaded = await this.onImageUpload(file);
+            if (uploaded?.type === "image" && validateRichText({ version: 2, blocks: [uploaded] })) {
+              uploads.set(index, uploaded);
+            } else skipped++;
+          } catch { skipped++; }
+        }
+      } finally {
+        this._pasteInProgress = false;
+        this.toolbarEl.inert = toolbarWasInert;
+        this.editableEl.inert = editableWasInert;
+        editingHosts.forEach((host, index) => host.setAttribute("contenteditable", editableValues[index]));
+        status.remove();
+      }
+    }
+
+    if (this._destroyed || !this.editableEl.contains(block)) return;
+    if (skipped) notices.push(`Có ${skipped} ảnh không dán được, vui lòng chèn bằng nút Chèn ảnh`);
+    const ready = blocks.flatMap(item => item.type === "__image" ? uploads.get(item.index) || [] : item);
+    if (!ready.length) {
+      restore();
+      if (notices.length) this.onPasteNotice(notices);
+      return;
+    }
+
+    this._placePasteCaret(block, offset);
+    const first = ready[0];
+    const inline = ready.length === 1 && first.type === "paragraph" && !first.list &&
+      (!first.align || first.align === "left") && !first.indent && !first.spacing && !first.lineSpacing;
+    let caretBlock;
+    let caretOffset = 0;
+    if (inline) {
+      const located = this._locateBlockOffset(block, offset);
+      let before = null;
+      if (located) {
+        const { span, offset: inRun } = located;
+        if (inRun === 0) before = span;
+        else if (inRun === span.textContent.length) before = span.nextSibling;
+        else [, before] = splitRunAtOffset(this.doc, span, inRun);
+      }
+      for (let child = block.firstChild; child && child !== before; child = child.nextSibling) {
+        if (isRunSpan(child)) caretOffset += child.textContent.length;
+      }
+      for (const run of first.runs) {
+        block.insertBefore(createRunSpan(this.doc, run), before);
+        caretOffset += run.text.length;
+      }
+      caretBlock = block;
+    } else {
+      ({ block: caretBlock, offset: caretOffset } = this._insertBlockFragment(block, ready));
+    }
+
+    this._normalizeAllBlocks();
+    const dryRun = serializeToRichText(this.editableEl);
+    if (!dryRun.ok) {
+      restore();
+      this.onLimitExceeded({ operation: "paste", reason: dryRun.reason });
+      return;
+    }
+    this._hydrateImages();
+    this._focusParagraph(caretBlock, caretOffset);
+    this._commitHistorySnapshot();
+    this._handleSelectionChange();
+    this.onChange();
+    if (notices.length) this.onPasteNotice(notices);
+  }
+
+  _insertBlockFragment(block, blocks) {
+    const right = this._insertParagraphBreakAtCaret({ silent: true });
+    const leftRegion = block.parentNode;
+    const rightRegion = createTextRegionElement(this.doc);
+    for (let next = right; next;) {
+      const sibling = next.nextSibling;
+      rightRegion.appendChild(next);
+      next = sibling;
+    }
+    const fragment = richTextToDom(this.doc, { version: 2, blocks });
+    const last = fragment.lastElementChild;
+    const endsWithText = last.hasAttribute(DATA_TEXT_REGION_ATTR);
+    let caret = endsWithText ? last.lastElementChild : right;
+    const offset = endsWithText ? this._textLength(caret) : 0;
+    if (this._blockIsEmpty(right)) {
+      if (endsWithText || right.nextElementSibling) {
+        if (!endsWithText) caret = right.nextElementSibling;
+        right.remove();
+      } else right.setAttribute(DATA_CARET_PARAGRAPH_ATTR, "1");
+    }
+    if (this._blockIsEmpty(block)) block.remove();
+    leftRegion.after(fragment, rightRegion);
+    if (!leftRegion.firstChild) leftRegion.remove();
+    if (!rightRegion.firstChild) rightRegion.remove();
+    this._mergeAdjacentRegions();
+    this._ensureParagraph();
+    return { block: caret, offset };
+  }
+
+  _placePasteCaret(block, offset) {
+    const selection = this._getSelection();
+    const range = this.doc.createRange();
+    const located = this._locateBlockOffset(block, offset);
+    range.setStart(located?.span.firstChild || block, located?.offset || 0);
+    range.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    this._lastCaretRange = range.cloneRange();
+  }
+
+  _mergeAdjacentRegions() {
+    for (let region = this.editableEl.firstElementChild; region;) {
+      const next = region.nextElementSibling;
+      if (region.hasAttribute(DATA_TEXT_REGION_ATTR) && next?.hasAttribute(DATA_TEXT_REGION_ATTR)) {
+        region.append(...next.childNodes);
+        next.remove();
+      } else region = next;
+    }
+  }
+
+  _pastePlainText(raw) {
     if (!raw) return;
 
     // Commits any pending typing burst from BEFORE this paste as its own separate undo step, so
@@ -1445,6 +2104,7 @@ export class RichTextEditor {
     }
 
     const lines = pastedTextToParagraphLines(raw);
+    if (lines.length > 1) this._currentBlock()?.removeAttribute(DATA_CARET_PARAGRAPH_ATTR);
     for (let i = 0; i < lines.length; i++) {
       if (i > 0) this._insertParagraphBreakAtCaret();
       if (lines[i].length > 0) this._insertTextAtCaret(lines[i]);

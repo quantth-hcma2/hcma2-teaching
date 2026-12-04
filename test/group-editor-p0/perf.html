@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>GROUP P0 editor performance harness (local only)</title>
+<style>body{font-family:system-ui,sans-serif;margin:16px}.host{border:1px solid #ccc;margin:8px 0;min-height:60px}</style>
+</head>
+<body>
+<!-- Local-only harness for test/group-editor-p0/perf.browser.mjs: the production RichText editor / renderer / contract modules,
+     no Firebase, no network. Exposes window.P0 for timing. -->
+<div id="editors"></div>
+<div id="view"></div>
+<script type="module">
+import { RichTextEditor } from "../../rich-text-editor.mjs";
+import { renderRichText } from "../../rich-text-renderer.mjs";
+import * as C from "../../rich-text-contract.mjs";
+const editors = [];
+function mount(n) {
+  const wrap = document.getElementById("editors");
+  while (wrap.firstChild) wrap.removeChild(wrap.firstChild);
+  editors.forEach((e) => e.destroy()); editors.length = 0;
+  for (let i = 0; i < n; i++) { const host = document.createElement("div"); host.className = "host"; host.id = "host" + i; wrap.appendChild(host); editors.push(new RichTextEditor({ container: host, ariaLabel: "Editor " + i })); }
+  return editors.length;
+}
+window.P0 = { C, editors, mount, renderRichText, ready: true };
+</script>
+</body>
+</html>

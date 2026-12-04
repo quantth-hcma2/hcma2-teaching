@@ -109,11 +109,11 @@ test("B: owner remove instructionsRich (revert to plain instructions) — PASS",
 const invalidRichCases = {
   "wrong primitive (string instead of map)": "not a map",
   "missing version": { blocks: [{ type: "paragraph", runs: [] }] },
-  "version != 1": { version: 2, blocks: [{ type: "paragraph", runs: [] }] },
+  "unsupported version": { version: 3, blocks: [{ type: "paragraph", runs: [] }] },
   "unknown top-level key": { version: 1, blocks: [{ type: "paragraph", runs: [] }], extra: "nope" },
   "blocks non-list": { version: 1, blocks: "not-a-list" },
   "blocks empty": { version: 1, blocks: [] },
-  "blocks >20": { version: 1, blocks: Array.from({ length: 21 }, () => ({ type: "paragraph", runs: [] })) }
+  "blocks >160": { version: 1, blocks: Array.from({ length: 161 }, () => ({ type: "paragraph", runs: [] })) }   // GROUP P0 aligned: the cap is 160 (was 20)
 };
 
 for (const [label, badValue] of Object.entries(invalidRichCases)) {

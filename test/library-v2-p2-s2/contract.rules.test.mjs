@@ -10,9 +10,10 @@ import {
 import { createOrganizationWriteContract, chunkCapabilityWrites, CAPABILITY_WRITE_CHUNK_DEFAULT, OrganizationContractError } from "../../organization-write-contract.mjs";
 import { createOrganizationQueries, createPlatformAdminOrganizationQueries } from "../../organization-queries.mjs";
 import { resolveOrganizationContext } from "../../organization-context.mjs";
+import { reverseP0RulesEdits } from "../group-editor-p0/p0-edits.mjs";   // GROUP P0 aligned: reverse the P0 edits before this historical pin
 
 const rules = candidateRules();
-assert.equal(sha(rules).toUpperCase(), "F6B9DE012C7F7D3D0FCE6EFC19D760B3B2E0BCA9C9979811786EDE93C9B17D4A", "contract is proven against the approved P3-S1 Rules artifact");
+assert.equal(sha(reverseP0RulesEdits(rules)).toUpperCase(), "F6B9DE012C7F7D3D0FCE6EFC19D760B3B2E0BCA9C9979811786EDE93C9B17D4A", "contract is proven against the approved P3-S1 Rules artifact");
 const env = await makeEnv("demo-p2s2-contract", rules);
 await seedWorld(env);
 // 24 extra ordinary members (no capability documents) and 120 members for paging in orgA

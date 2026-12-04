@@ -7,11 +7,12 @@ import {
 import { deployedRules } from "./import-freeze-rules.mjs";
 import { validateRaw } from "../library-v2-p4-s2/helpers.mjs";
 import { prepareCommit } from "../../import-plan.mjs";
+import { reverseP0RulesEdits } from "../group-editor-p0/p0-edits.mjs";   // GROUP P0 aligned: reverse the P0 edits before this historical pin
 
 export const BATCH = "Ab12Cd34Ef56Gh78Ij90";
 export const CANDIDATE_SHA = "F6B9DE012C7F7D3D0FCE6EFC19D760B3B2E0BCA9C9979811786EDE93C9B17D4A";      // firestore.rules.production-candidate WITH the import freeze
 export const DEPLOYED_SHA = "7F7C790E403762800DC27879FF851CB875064D8A02076B2A4F7F3C7163510485";       // deployed ruleset 0b6910c3 (P4-S1)
-export const freezeCandidateRules = () => { const r = candidateRules(); if (sha(r).toUpperCase() !== CANDIDATE_SHA) throw new Error("the Rules candidate is not the expected import-freeze artifact: " + sha(r).toUpperCase()); return r; };
+export const freezeCandidateRules = () => { const r = candidateRules(); if (sha(reverseP0RulesEdits(r)).toUpperCase() !== CANDIDATE_SHA) throw new Error("the Rules candidate is not the expected import-freeze artifact: " + sha(r).toUpperCase()); return r; };
 export const deployedRulesText = () => { const r = deployedRules(candidateRules()); if (sha(r).toUpperCase() !== DEPLOYED_SHA) throw new Error("reversing the freeze edits does not give the deployed ruleset: " + sha(r).toUpperCase()); return r; };
 export const BASE_FS = { collection, doc, getDocFromServer, getDocsFromServer, query, where, limit, orderBy, startAfter, documentId, writeBatch, setDoc, updateDoc, deleteDoc, serverTimestamp };
 export { doc, getDoc, getDocs, collection, query, where, limit, orderBy, documentId, setDoc, updateDoc, deleteDoc, serverTimestamp, Timestamp, writeBatch };

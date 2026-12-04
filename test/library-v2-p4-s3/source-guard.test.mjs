@@ -22,12 +22,19 @@ const shaText = (t) => createHash("sha256").update(Buffer.from(t, "utf8")).diges
 const code = (p) => text(p).split("\n").map((line) => (line.includes("//") ? line.slice(0, line.indexOf("//")) : line)).join("\n");
 const NEW_MODULES = ["import-center-view.mjs", "import-center-engine.mjs", "import-template-writer.mjs"];
 const ADDED_OK = [/^import-(center-view|center-engine|template-writer|commit-controller|run-helpers|batch-status|audit)\.mjs$/, /^test\/library-v2-p4-s[345]\/[A-Za-z0-9._-]+$/, /^mini-game-registry\.mjs$/, /^test\/minigame-r1\/[A-Za-z0-9._-]+$/, /^mini-game-sso\.mjs$/, /^test\/minigame-sso-r1\/[A-Za-z0-9._-]+$/, /^test\/minigame-sametab-r1\/[A-Za-z0-9._-]+$/];   // MINI GAME SAME-TAB R1 aligned: + its tests   // MINI GAME SSO R1 aligned: + the SSO module and its tests   // MINI GAME R1 aligned: + the Mini Game registry and its tests   // P4-S4 aligned: + the commit controller, the run helpers and the P4-S4 tests
+ADDED_OK.push(new RegExp("^test/group-editor-p0/[A-Za-z0-9._-]+$"));   // GROUP P0 aligned: + the P0 tests (pinned by test/group-editor-p0); P0 rebased onto 50dc011 keeps the Mini Game entries above
 const MODIFIED_OK = new Set([
-  "index.html", "curriculum-admin-view.mjs", "organization-admin-view.mjs", "import-template.mjs", "firestore.rules.production-candidate",                                              // the slice's own edits (pinned below)
+  "index.html", "curriculum-admin-view.mjs", "organization-admin-view.mjs", "import-template.mjs", "firestore.rules.production-candidate", "rich-text-contract.mjs", "rich-text-editor.mjs",   /* GROUP P0 aligned: + the P0 limit constants; GROUP P0.1: + the incremental-normalization editor */                                              // the slice's own edits (pinned below)
   "test/library-v2-p2-s2/source-guard.test.mjs", "test/library-v2-p2-s3/source-guard.test.mjs", "test/library-v2-p2-s4/source-guard.test.mjs",   // historical guards aligned
   "test/library-v2-p3-s3/source-guard.test.mjs", "test/library-v2-p3-s4/source-guard.test.mjs", "test/library-v2-p3-s4/s4-edits.mjs", "test/library-v2-p3-s5/source-guard.test.mjs", "test/library-v2-p3-s5/s5-edits.mjs",
   "test/library-v2-p4-s2/source-guard.test.mjs", "test/library-v2-p4-s2/reader-qualification.test.mjs"
 ]);
+
+// TIMER-AUDIO-10S (Owner real-Edge QA PASS 2026-10-29): exactly one product file and one test are allowed, both byte-pinned by the test below
+ADDED_OK.push(/^test\/classroom-presentation\/audio-latency\.test\.mjs$/); MODIFIED_OK.add("group-classroom-timer.mjs");
+test("TIMER-AUDIO-10S PIN: the timer module and its latency test are exactly the Owner-approved bytes", () => {
+  for (const [f, h] of [["group-classroom-timer.mjs", "8D069128B7F9D2BBD89116FDAC22AF8AE5F58C1D8438F74B50DF5F5B18905682"], ["test/classroom-presentation/audio-latency.test.mjs", "84B7ADEDB97EB9D22C9F982BDA56A7C5CDC5CD72E78493BE2B0F1D394781D90E"]]) assert.equal(createHash("sha256").update(readFileSync(root + f)).digest("hex").toUpperCase(), h, f + " is the approved TIMER-AUDIO-10S byte state");
+});
 
 test("SCOPE: relative to the P4-S2 closure the tree only ADDS the three UI modules and this slice's tests, and modifies ONLY the approved files (no deletion or rename)", () => {
   const changed = git("diff", "--name-status", BASE).split("\n").filter(Boolean).map((line) => line.split("\t"));
@@ -53,7 +60,7 @@ test("EDITS: the three pre-existing files this slice edits differ from the basel
   assert.equal(shaText(reverseP4S3SectionViewEdits(text("curriculum-admin-view.mjs"))), createHash("sha256").update(gitBuf(BASE, "curriculum-admin-view.mjs")).digest("hex"));
   assert.equal(shaText(reverseP4S3OrgViewEdits(text("organization-admin-view.mjs"))), createHash("sha256").update(gitBuf(BASE, "organization-admin-view.mjs")).digest("hex"));
   // the additions are small and additive: no line of the existing logic was removed except the three call/signature lines that gained an optional argument
-  for (const [file, maxRemoved] of [["index.html", 4], ["curriculum-admin-view.mjs", 14], ["organization-admin-view.mjs", 4]]) {
+  for (const [file, maxRemoved] of [["index.html", 4 + 11],   /* GROUP P0 aligned: + the 11 lines the P0 pairs rewrite */ ["curriculum-admin-view.mjs", 14], ["organization-admin-view.mjs", 4]]) {
     const removed = git("diff", "-U0", "--no-color", BASE, "--", file).split("\n").filter((l) => l.startsWith("-") && !l.startsWith("---")).length;
     assert.ok(removed <= maxRemoved, file + " removed " + removed + " lines");
   }

@@ -5,10 +5,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { p0ReversedText, p0ReversedBytes } from "../group-editor-p0/p0-edits.mjs";   // GROUP P0 aligned: reverse the P0 edits before this historical pin
 
 const root = new URL("../../", import.meta.url);
-const read = (p) => readFileSync(new URL(p, root), "utf8");
-const sha = (p) => createHash("sha256").update(readFileSync(new URL(p, root))).digest("hex");
+const read = (p) => p0ReversedText(p, readFileSync(new URL(p, root), "utf8"));
+const sha = (p) => createHash("sha256").update(p0ReversedBytes(p, readFileSync(new URL(p, root)))).digest("hex");
 const NL = String.fromCharCode(10);
 const html = read("index.html");
 const registry = read("library-hub-registry.mjs");

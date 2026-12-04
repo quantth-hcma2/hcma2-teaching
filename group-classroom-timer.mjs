@@ -50,7 +50,7 @@ export async function writeTimer({ db, ref, runTransaction, serverTimestamp }, a
 // clip; the alarm is the tail already baked into the file, never a second playback.
 export const TIMER_AUDIO_ASSET_URL = new URL('./assets/audio/timer-expiry-combined.mp3', import.meta.url).href;
 export function createExpirySound(makeAudio = url => new globalThis.Audio(url)) {
-  let enabled = false, disposed = false, generation = 0, media = null, started = false;
+  let enabled = false, disposed = false, generation = 0, media = null, started = false, resynced = false, lastPos = null;
   function stop() { try { media?.pause(); } catch {} }
   function play(offset = 0) {
     if (!enabled || disposed || !media) return;
@@ -77,10 +77,15 @@ export function createExpirySound(makeAudio = url => new globalThis.Audio(url)) 
     },
     start(offset) {
       if (!enabled || disposed) return;
-      if (!started) { started = true; play(offset); }
-      else if (media && !media.paused && Math.abs(media.currentTime - offset) > 0.75) {
-        try { media.currentTime = offset; } catch {}
-      }
+      if (!started) { started = true; resynced = false; lastPos = null; play(offset); return; }
+      // TIMER-AUDIO-10S: correct drift at most once per cycle, and only once the element is demonstrably playing (position advanced
+      // since the previous tick, not seeking, enough data). Re-seeking while it is still starting or buffering restarts it, which
+      // on a slow device kept the clip frozen for the whole 10-second window until 00:00.
+      if (!media || media.paused || resynced) return;
+      const pos = media.currentTime, advancing = lastPos !== null && pos > lastPos;
+      lastPos = pos;
+      if (!advancing || media.seeking || media.readyState < 3) return;
+      if (Math.abs(pos - offset) > 0.75) { resynced = true; try { media.currentTime = offset; } catch {} }
     },
     pause() { stop(); started = false; },
     reset() {

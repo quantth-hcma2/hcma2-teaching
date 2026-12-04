@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { INDEX_EDITS_SSO, reverseSsoIndexEdits, SSO_HOOK } from "./sso-edits.mjs";
 import { isSameTabRegistryLine } from "../minigame-sametab-r1/sametab-edits.mjs";   // MINI GAME SAME-TAB R1 aligned
+import { p0ReversedBytes } from "../group-editor-p0/p0-edits.mjs";   // GROUP P0 aligned (P0 rebased onto 50dc011): reverse the P0 edits before the byte pins; the timer module is pinned to its Owner-approved bytes
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const BASE = "c2a978f4eeeb5108481e4a67ad8f99fd00b586ac";   // production web release (origin/main) = Mini Game tab R1
@@ -17,6 +18,7 @@ const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8"
 const gitBuf = (rev, p) => execFileSync("git", ["show", rev + ":" + p], { cwd: root, maxBuffer: 64 * 1024 * 1024 });
 const text = (p) => readFileSync(root + p, "utf8");
 const sha = (b) => createHash("sha256").update(b).digest("hex");
+const P0_TIMER_PIN = { "group-classroom-timer.mjs": "8d069128b7f9d2bbd89116fdac22af8ae5f58c1d8438f74b50df5f5b18905682" };   // GROUP P0 aligned: TIMER-AUDIO-10S exact bytes
 const code = (p) => text(p).replace(/\/\/.*$/gm, "");
 const ADDED_OK = [/^mini-game-sso\.mjs$/, /^test\/minigame-sso-r1\/[A-Za-z0-9._-]+$/, /^test\/minigame-sametab-r1\/[A-Za-z0-9._-]+$/];   // MINI GAME SAME-TAB R1 aligned
 const MODIFIED_OK = new Set([
@@ -40,7 +42,7 @@ test("SCOPE: relative to c2a978f only the SSO module and its tests are added; on
 test("PINS: Firestore Rules, indexes, package, app-environment (auth/emulator gate) and every other production file are byte-identical to c2a978f", () => {
   const files = git("ls-tree", "-r", "--name-only", BASE).split("\n").filter((p) => p && !p.startsWith("test/") && p !== "index.html" && p !== "mini-game-registry.mjs");
   assert.ok(files.length > 50);
-  for (const f of files) assert.equal(sha(readFileSync(root + f)), sha(gitBuf(BASE, f)), f + " unchanged");
+  for (const f of files) assert.equal(sha(p0ReversedBytes(f, readFileSync(root + f))), Object.hasOwn(P0_TIMER_PIN, f) ? P0_TIMER_PIN[f] : sha(gitBuf(BASE, f)), f + " unchanged");   // GROUP P0 aligned
   for (const f of ["storage.rules", "firebase.json", "cors.json"]) assert.ok(!existsSync(root + f));
 });
 
